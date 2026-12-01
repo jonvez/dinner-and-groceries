@@ -35,7 +35,7 @@ create index assistant_requests_household_id_idx
 
 -- At most one PENDING request per account; decided rows remain as history. This
 -- also settles two concurrent requests: the second fails with 23505, which rolls
--- back its invite consumption.
+-- back its invite consumption. The request RPC re-raises it with its own message.
 create unique index assistant_requests_pending_user_key
   on public.assistant_requests (user_id)
   where decision is null;
@@ -156,16 +156,24 @@ begin
   -- The audited single-use + expiry path; raises if the invite is spent.
   v_household_id := public.consume_invite(p_token);
 
-  insert into public.assistant_requests (
-    household_id, user_id, display_name, requester_email
-  )
-  values (
-    v_household_id,
-    v_uid,
-    v_display_name,
-    (select email from auth.users where id = v_uid)
-  )
-  returning id into v_request_id;
+  -- A concurrent call can pass the pending check above too; the unique index
+  -- stops it here. Re-raise so no constraint text reaches the client.
+  begin
+    insert into public.assistant_requests (
+      household_id, user_id, display_name, requester_email
+    )
+    values (
+      v_household_id,
+      v_uid,
+      v_display_name,
+      (select email from auth.users where id = v_uid)
+    )
+    returning id into v_request_id;
+  exception
+    when unique_violation then
+      raise exception 'request_assistant_membership: a request is already pending'
+        using errcode = '23505';
+  end;
 
   return v_request_id;
 end;
@@ -216,9 +224,27 @@ begin
       using errcode = '22023';
   end if;
 
-  insert into public.members (household_id, user_id, display_name, role)
-  values (v_request.household_id, v_request.user_id, v_request.display_name, 'assistant')
-  returning id into v_member_id;
+  -- The marker may have been removed since the request was made; only a marked
+  -- account becomes an assistant member. The request stays undecided.
+  if not exists (
+    select 1 from auth.users
+    where id = v_request.user_id
+      and raw_app_meta_data ->> 'kind' = 'assistant'
+  ) then
+    raise exception 'approve_assistant_request: requester is not an assistant account'
+      using errcode = '22023';
+  end if;
+
+  -- The requester may have joined a household while the request was pending.
+  begin
+    insert into public.members (household_id, user_id, display_name, role)
+    values (v_request.household_id, v_request.user_id, v_request.display_name, 'assistant')
+    returning id into v_member_id;
+  exception
+    when unique_violation then
+      raise exception 'approve_assistant_request: user already belongs to a household'
+        using errcode = '23505';
+  end;
 
   update public.assistant_requests
   set decision = 'approved',

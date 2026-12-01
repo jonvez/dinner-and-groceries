@@ -9,7 +9,7 @@
 -- statement back, so an unconsumed invite cannot show which check ran first.
 -- One rolled-back transaction; fixtures inlined.
 begin;
-select plan(80);
+select plan(89);
 
 create schema if not exists tests;
 
@@ -227,6 +227,13 @@ select is(
 select is(
   (select count(*)::int from public.members where user_id = 'a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1'),
   0, 'request: no member row is created');
+
+select tests.authenticate_as('a4a4a4a4-a4a4-a4a4-a4a4-a4a4a4a4a4a4');
+select throws_ok(
+  $$select public.request_assistant_membership('a1-invite', 'Four')$$,
+  '22023', 'consume_invite: token already consumed',
+  'request: a consumed assistant invite is refused');
+select tests.clear_auth();
 
 select tests.authenticate_as('a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1');
 select is(public.current_household_id(), null, 'request: a pending assistant has no household');
@@ -456,6 +463,89 @@ select ok(not public.is_household_assistant(), 'member: is_household_assistant()
 select is(
   (select count(*)::int from public.invites),
   9, 'member: still sees the household''s invites');
+select tests.clear_auth();
+
+-- ===========================================================================
+-- A unique violation never surfaces as raw constraint text.
+-- ===========================================================================
+-- One test session cannot race itself, so a throwaway trigger plays the rival
+-- call: its pending row lands while the invite is being consumed, which is after
+-- the pending check and before the RPC's own insert.
+create function tests.rival_request() returns trigger language plpgsql as $fn$
+begin
+  insert into public.assistant_requests (household_id, user_id, display_name)
+  values (new.household_id, new.consumed_by, 'Rival');
+  return new;
+end; $fn$;
+create trigger rival_request
+  after update on public.invites
+  for each row when (new.token = 'spare-invite')
+  execute function tests.rival_request();
+
+select tests.authenticate_as('a4a4a4a4-a4a4-a4a4-a4a4-a4a4a4a4a4a4');
+select throws_ok(
+  $$select public.request_assistant_membership('spare-invite', 'Four')$$,
+  '23505', 'request_assistant_membership: a request is already pending',
+  'request: losing the race for the pending slot reports a pending request');
+select tests.clear_auth();
+drop trigger rival_request on public.invites;
+
+-- A4 joins household G by another path while its request to H is pending.
+insert into public.assistant_requests (id, household_id, user_id, display_name) values
+  ('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a4a4a4a4-a4a4-a4a4-a4a4-a4a4a4a4a4a4', 'Four');
+insert into public.members (household_id, user_id, display_name, role) values
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'a4a4a4a4-a4a4-a4a4-a4a4-a4a4a4a4a4a4', 'Four', 'assistant');
+select tests.authenticate_as('11111111-1111-1111-1111-111111111111');
+select throws_ok(
+  $$select public.approve_assistant_request('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4')$$,
+  '23505', 'approve_assistant_request: user already belongs to a household',
+  'approve: a requester who has since joined a household is refused');
+select tests.clear_auth();
+
+-- ===========================================================================
+-- approve re-checks the assistant marker. A2 has one denied and one pending
+-- request in H; its marker is removed.
+-- ===========================================================================
+select set_config('tests.a2_pending',
+  (select id::text from public.assistant_requests
+   where user_id = 'a2a2a2a2-a2a2-a2a2-a2a2-a2a2a2a2a2a2' and decision is null), true);
+update auth.users set raw_app_meta_data = raw_app_meta_data - 'kind'
+where id = 'a2a2a2a2-a2a2-a2a2-a2a2-a2a2a2a2a2a2';
+
+select tests.authenticate_as('22222222-2222-2222-2222-222222222222');
+select throws_ok(
+  $$select public.approve_assistant_request(current_setting('tests.a2_pending')::uuid)$$,
+  '42501', 'approve_assistant_request: only the household owner can decide',
+  'approve: the owner check runs before the marker check');
+select tests.authenticate_as('11111111-1111-1111-1111-111111111111');
+select throws_ok(
+  $$select public.approve_assistant_request(current_setting('tests.a2_request')::uuid)$$,
+  '22023', 'approve_assistant_request: already decided',
+  'approve: the decided check runs before the marker check');
+select throws_ok(
+  $$select public.approve_assistant_request(current_setting('tests.a2_pending')::uuid)$$,
+  '22023', 'approve_assistant_request: requester is not an assistant account',
+  'approve: a requester who lost the assistant marker is refused');
+select tests.clear_auth();
+
+select is(
+  (select count(*)::int from public.members where user_id = 'a2a2a2a2-a2a2-a2a2-a2a2-a2a2a2a2a2a2'),
+  0, 'approve: no member row for an unmarked requester');
+select is(
+  (select decision from public.assistant_requests
+   where id = current_setting('tests.a2_pending')::uuid),
+  null, 'approve: the unmarked requester''s request stays undecided');
+
+-- An unmarked requester who is also a member: only a marker check that runs
+-- before the member insert yields this message.
+insert into public.members (household_id, user_id, display_name, role) values
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'a2a2a2a2-a2a2-a2a2-a2a2-a2a2a2a2a2a2', 'Two', 'member')
+on conflict (user_id) do nothing;
+select tests.authenticate_as('11111111-1111-1111-1111-111111111111');
+select throws_ok(
+  $$select public.approve_assistant_request(current_setting('tests.a2_pending')::uuid)$$,
+  '22023', 'approve_assistant_request: requester is not an assistant account',
+  'approve: the marker check runs before the member insert');
 select tests.clear_auth();
 
 select * from finish();
