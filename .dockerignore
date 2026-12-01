@@ -3,6 +3,7 @@ node_modules
 .git
 .github
 e2e
+mcp
 playwright.config.ts
 test-results
 playwright-report

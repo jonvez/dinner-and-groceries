@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["../*"]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "../lib/**/*.ts",
+    "../app/**/*-core.ts",
+    "../app/board/actor.ts"
+  ],
+  "exclude": ["node_modules"]
+}
