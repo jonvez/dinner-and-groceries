@@ -69,7 +69,9 @@ export default defineConfig({
     // Production build must already exist (`npm run build`). CI builds first,
     // then Playwright boots the standalone server — the exact artifact the
     // Cloud Run Docker image ships. Locally, reuse a running server.
-    command: "npm run start:standalone",
+    // `env -u` keeps the test-setup key away from the app server. It has to be
+    // done here: Playwright spreads `process.env` underneath the `env` below.
+    command: "env -u E2E_SUPABASE_SERVICE_ROLE_KEY npm run start:standalone",
     url: baseURL,
     timeout: 120_000,
     reuseExistingServer: !process.env.CI,

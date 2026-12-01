@@ -23,8 +23,8 @@
  *     still enforces the household). A proposals change is a TRIGGER, not a
  *     payload to render: the payload carries the table's own columns only, with
  *     no dish title and no proposer name — both come from server-side joins
- *     (app/board/page.tsx) — so rendering it would flash "Untitled dish". Instead
- *     we `router.refresh()`, the server re-renders the authoritative joined
+ *     (app/board/week-core.ts) — so rendering it would flash "Untitled dish".
+ *     Instead we `router.refresh()`, the server re-renders the authoritative joined
  *     snapshot, and the sig-keyed effect below reconciles it by PK. Bursts
  *     coalesce (lib/social/refresh-coalescer.ts) so a flurry of ideas can't storm
  *     the server.
@@ -60,6 +60,7 @@ import {
   useState,
 } from "react";
 
+import { AssistantBadge } from "@/components/assistant-badge";
 import { createClient } from "@/lib/supabase/browser";
 import {
   createRealtimeAuthenticator,
@@ -87,18 +88,9 @@ import {
   type ReactState,
 } from "./social-actions";
 import { slotDishAction, type SlotState } from "./slot-actions";
+import type { ProposalView } from "./week-core";
 
-export type ProposalView = {
-  id: string;
-  /** The library dish this proposal points at — the thing that gets slotted. */
-  dishId: string;
-  /** ISO timestamp; the nudge-sort tiebreaker (most-recent first). */
-  createdAt: string;
-  title: string;
-  note: string | null;
-  sourceUrl: string | null;
-  proposerName: string | null;
-};
+export type { ProposalView };
 
 export type ReactionRow = {
   id: string;
@@ -139,7 +131,7 @@ function proposalsSig(rows: ProposalView[]): string {
   return rows
     .map(
       (p) =>
-        `${p.id}:${p.title}:${p.note ?? ""}:${p.sourceUrl ?? ""}:${p.proposerName ?? ""}:${p.createdAt}`,
+        `${p.id}:${p.title}:${p.note ?? ""}:${p.sourceUrl ?? ""}:${p.proposerName ?? ""}:${p.proposerIsAssistant}:${p.createdAt}`,
     )
     .join("|");
 }
@@ -495,6 +487,12 @@ function ProposalCard({
         {p.proposerName ? (
           <span className="text-muted-foreground text-xs">
             proposed by {p.proposerName}
+            {p.proposerIsAssistant ? (
+              <>
+                {" "}
+                <AssistantBadge />
+              </>
+            ) : null}
           </span>
         ) : null}
       </div>

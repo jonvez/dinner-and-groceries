@@ -452,7 +452,8 @@ select is(
    where household_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
   3, 'assistant: cannot delete any member');
 
--- H has 9 invites; the owner and the plain member still see all of them.
+-- H has 9 invites. The owner sees all of them; a plain member sees the 3
+-- member invites, since assistant invites are owner-only (issue #304).
 select tests.authenticate_as('11111111-1111-1111-1111-111111111111');
 select ok(not public.is_household_assistant(), 'owner: is_household_assistant() is false');
 select is(
@@ -462,7 +463,7 @@ select tests.authenticate_as('22222222-2222-2222-2222-222222222222');
 select ok(not public.is_household_assistant(), 'member: is_household_assistant() is false');
 select is(
   (select count(*)::int from public.invites),
-  9, 'member: still sees the household''s invites');
+  3, 'member: still sees the household''s member invites');
 select tests.clear_auth();
 
 -- ===========================================================================

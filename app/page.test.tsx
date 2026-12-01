@@ -21,7 +21,10 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 vi.mock("@/app/session-actions", () => ({
   recordSessionStartAction: async () => ({ ok: true }),
 }));
-vi.mock("./join/actions", () => ({ generateInviteAction: async () => null }));
+vi.mock("./join/actions", () => ({
+  generateInviteAction: async () => null,
+  generateAssistantInviteAction: async () => null,
+}));
 
 type Member = { user_id: string; display_name: string; role: "owner" | "member" };
 let client: unknown;
@@ -77,5 +80,18 @@ describe("Home — the dashboard link", () => {
     render(await Home());
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).queryByRole("link", { name: /dashboard/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("Home — the household members link", () => {
+  it.each([
+    ["the owner", "owner-uid"],
+    ["a plain member", "teen-uid"],
+  ])("links %s to /household", async (_who, id) => {
+    signedInAs({ id }, HOUSEHOLD);
+    render(await Home());
+    expect(
+      screen.getByRole("link", { name: "Household members" }),
+    ).toHaveAttribute("href", "/household");
   });
 });

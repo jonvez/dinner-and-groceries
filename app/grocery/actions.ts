@@ -35,6 +35,8 @@ import {
   setHaveIt,
   setItemSection,
   GENERIC_ERROR,
+  MAX_ITEM_NAME_LENGTH,
+  MAX_ITEM_UNIT_LENGTH,
 } from "./mutations-core";
 import {
   createSection,
@@ -66,8 +68,6 @@ const SIGNED_OUT_ERROR = "Sign in to edit the list.";
  * trimmed and sliced here, on the server, before it reaches a core.
  */
 const MAX_PROMOTIONS = 100;
-const MAX_NAME_LENGTH = 200;
-const MAX_UNIT_LENGTH = 40;
 
 /**
  * A section id is only ever a UUID our own DB minted. Anything else is junk and
@@ -159,9 +159,9 @@ export async function addAdHocItemAction(
   const result = await addAdHocItem(supabase, {
     householdId: actor.householdId,
     weekId,
-    name: boundedText(formData.get("name"), MAX_NAME_LENGTH),
+    name: boundedText(formData.get("name"), MAX_ITEM_NAME_LENGTH),
     quantity,
-    unit: boundedText(formData.get("unit"), MAX_UNIT_LENGTH),
+    unit: boundedText(formData.get("unit"), MAX_ITEM_UNIT_LENGTH),
   });
   if (!result.ok) return { error: result.error };
 
@@ -260,7 +260,7 @@ export async function promoteToCatalogAction(
       return null;
     })
     .filter((e): e is PromotableItem => e !== null)
-    .map((e) => ({ ...e, name: e.name.trim().slice(0, MAX_NAME_LENGTH) }))
+    .map((e) => ({ ...e, name: e.name.trim().slice(0, MAX_ITEM_NAME_LENGTH) }))
     .filter((e) => e.name !== "")
     .slice(0, MAX_PROMOTIONS);
 
@@ -321,7 +321,7 @@ export async function createSectionAction(
 
   const result = await createSection(supabase, {
     householdId: actor.householdId,
-    name: String(name ?? "").trim().slice(0, MAX_NAME_LENGTH),
+    name: String(name ?? "").trim().slice(0, MAX_ITEM_NAME_LENGTH),
   });
   if (result.ok) revalidatePath(GROCERY_PATH);
   return result;
@@ -342,7 +342,7 @@ export async function renameSectionAction(
 
   const result = await renameSection(supabase, {
     id,
-    name: String(name ?? "").trim().slice(0, MAX_NAME_LENGTH),
+    name: String(name ?? "").trim().slice(0, MAX_ITEM_NAME_LENGTH),
   });
   if (result.ok) revalidatePath(GROCERY_PATH);
   return result;

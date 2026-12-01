@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * The Server Action boundary (issue #15). A Server Action is a PUBLIC endpoint:
  * the form's `maxLength` is a hint to the browser, not a control, so anything a
  * request can oversize has to be bounded here — mirroring the promotion path's
- * `slice(0, MAX_NAME_LENGTH)`.
+ * `slice(0, MAX_ITEM_NAME_LENGTH)`.
  *
  * The mutation cores are exhaustively tested in `mutations-core.test.ts`; this
  * file pins only what the action itself does to untrusted `FormData` before the
@@ -77,7 +77,9 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 vi.mock("./actor", () => ({ resolveGroceryActor: async () => mocks.actor }));
 
-vi.mock("./mutations-core", () => ({
+vi.mock("./mutations-core", async (importOriginal) => ({
+  // Keeps the real length bounds, so the 200/40 assertions below test them.
+  ...(await importOriginal<typeof import("./mutations-core")>()),
   GENERIC_ERROR: "Could not update the list.",
   addAdHocItem: (_client: unknown, input: AdHocInput) => mocks.addAdHocItem(input),
   addCatalogItemToList: vi.fn(),

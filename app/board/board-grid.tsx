@@ -10,24 +10,13 @@
  * reactions/comments (issue #9) is rendered separately by `ProposalPool`.
  */
 
-import {
-  DAY_SHORT_NAMES,
-  MEAL_TYPES,
-  mealTypeLabel,
-  type MealType,
-} from "@/lib/week/labels";
+import { DAY_SHORT_NAMES, MEAL_TYPES, mealTypeLabel } from "@/lib/week/labels";
 import { orderedDayOfWeek, weekDates } from "@/lib/week/boundary";
 
 import { SlottedDishChip } from "./slotted-dish";
+import type { SlottedDishView } from "./week-core";
 
-/** A dish slotted into a specific (day_of_week, meal_type) cell of the week. */
-export type SlottedDishView = {
-  slotDishId: string;
-  dishId: string;
-  title: string;
-  dayOfWeek: number;
-  mealType: MealType;
-};
+export type { SlottedDishView };
 
 export type BoardGridProps = {
   weekStart: string;

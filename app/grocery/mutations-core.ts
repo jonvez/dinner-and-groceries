@@ -39,6 +39,13 @@ export type MutationResult = { ok: true } | { ok: false; error: string };
 export const GENERIC_ERROR = "Could not update the list.";
 export const BLANK_NAME_ERROR = "Give the item a name.";
 
+/**
+ * Length bounds on a list item's free text. The cores do not apply them: each
+ * caller that takes untrusted input trims and bounds it first.
+ */
+export const MAX_ITEM_NAME_LENGTH = 200;
+export const MAX_ITEM_UNIT_LENGTH = 40;
+
 /** Injectable clock so `last_added_at` is deterministic under test. */
 type Clock = { now?: () => Date };
 

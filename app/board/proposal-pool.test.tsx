@@ -152,6 +152,7 @@ const proposals: ProposalView[] = [
     note: "family favorite",
     sourceUrl: "https://example.com/carnitas",
     proposerName: "Jon",
+    proposerIsAssistant: false,
   },
   {
     id: "p2",
@@ -161,6 +162,7 @@ const proposals: ProposalView[] = [
     note: null,
     sourceUrl: null,
     proposerName: "Alex",
+    proposerIsAssistant: false,
   },
 ];
 
@@ -225,6 +227,7 @@ describe("ProposalPool — rendering", () => {
           note: null,
           sourceUrl: "javascript:alert(document.cookie)",
           proposerName: null,
+          proposerIsAssistant: false,
         },
       ],
     });
@@ -237,6 +240,39 @@ describe("ProposalPool — rendering", () => {
     expect(
       within(pool).getByText(/no .*ideas|nothing|be the first/i),
     ).toBeInTheDocument();
+  });
+});
+
+describe("ProposalPool — assistant badge", () => {
+  const fromAssistant: ProposalView = {
+    ...proposals[1],
+    proposerName: "Claude",
+    proposerIsAssistant: true,
+  };
+
+  it("badges an assistant member's proposal, and nobody else's", () => {
+    renderPool({ initialProposals: [proposals[0], fromAssistant] });
+    const [human, assistant] = ["Carnitas Tacos", "Caesar Salad"].map(
+      (title) => screen.getByText(title).closest("li")!,
+    );
+    expect(
+      within(assistant).getByText("Assistant", { exact: true }),
+    ).toBeInTheDocument();
+    expect(within(assistant).getByText(/proposed by Claude/)).toBeInTheDocument();
+    expect(within(human).queryByText("Assistant")).not.toBeInTheDocument();
+  });
+
+  it("applies a refreshed snapshot that differs only in the assistant flag", async () => {
+    const { rerender } = renderPool({
+      initialProposals: [{ ...fromAssistant, proposerIsAssistant: false }],
+    });
+    expect(screen.queryByText("Assistant")).not.toBeInTheDocument();
+
+    await act(async () => {
+      rerender(poolElement({ initialProposals: [fromAssistant] }));
+    });
+
+    expect(screen.getByText("Assistant")).toBeInTheDocument();
   });
 });
 
@@ -265,6 +301,7 @@ describe("ProposalPool — nudge sort (popular floats up, never auto-places)", (
       note: null,
       sourceUrl: null,
       proposerName: null,
+      proposerIsAssistant: false,
     };
     const newer: ProposalView = {
       id: "new",
@@ -274,6 +311,7 @@ describe("ProposalPool — nudge sort (popular floats up, never auto-places)", (
       note: null,
       sourceUrl: null,
       proposerName: null,
+      proposerIsAssistant: false,
     };
     renderPool({
       // Input order is the newer one first; nudge sort must float the popular
@@ -528,6 +566,7 @@ describe("ProposalPool — a new proposal arrives live (issue #64)", () => {
     note: null,
     sourceUrl: null,
     proposerName: "Alex",
+    proposerIsAssistant: false,
   };
 
   it("binds proposals scoped to the VIEWED WEEK (week_id is on the row)", async () => {
@@ -690,6 +729,7 @@ describe("ProposalPool — a new proposal arrives live (issue #64)", () => {
       note: null,
       sourceUrl: null,
       proposerName: "Alex",
+      proposerIsAssistant: false,
     };
     const older: ProposalView = {
       id: "p-older",
@@ -699,6 +739,7 @@ describe("ProposalPool — a new proposal arrives live (issue #64)", () => {
       note: null,
       sourceUrl: null,
       proposerName: "Alex",
+      proposerIsAssistant: false,
     };
     const reactions: ReactionRow[] = [
       { id: "r1", proposal_id: "p-reacted", member_id: "me", kind: THUMBS },

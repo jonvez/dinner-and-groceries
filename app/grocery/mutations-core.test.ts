@@ -7,6 +7,8 @@ import {
   setHaveIt,
   setItemSection,
   GENERIC_ERROR,
+  MAX_ITEM_NAME_LENGTH,
+  MAX_ITEM_UNIT_LENGTH,
 } from "./mutations-core";
 
 /**
@@ -104,6 +106,12 @@ function makeClient(
 
 const NOW = new Date("2026-08-07T18:30:00.000Z");
 const now = () => NOW;
+
+describe("item length bounds", () => {
+  it("caps a list item's name at 200 characters and its unit at 40", () => {
+    expect([MAX_ITEM_NAME_LENGTH, MAX_ITEM_UNIT_LENGTH]).toEqual([200, 40]);
+  });
+});
 
 describe("addCatalogItemToList", () => {
   it("inserts a catalog-fed row copying the staple's name + default unit", async () => {

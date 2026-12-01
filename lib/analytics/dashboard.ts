@@ -56,8 +56,14 @@
  *   - `recipe_ingested` and `screen_view` have no panel, so they are not even
  *     read (ADR 0014 §2).
  *
- * Privacy: the only join is `members` for DISPLAY NAMES. No roles, no emails,
- * no `user_id`, no per-child health data, and no new data source (ADR 0004 —
+ *   - **Assistants are not family.** A `role = 'assistant'` member is left off
+ *     the roster AND every event it emitted is dropped (MCP companion spec, R4):
+ *     the dashboard measures family adoption. Dropping only the roster row would
+ *     not be enough, because an off-roster `member_id` still counts in totals.
+ *
+ * Privacy: the only join is `members`, for DISPLAY NAMES, plus `role` solely to
+ * leave assistants out — it never reaches the summary. No emails, no `user_id`,
+ * no per-child health data, and no new data source (ADR 0004 —
  * events-table-only; #17's hard boundary).
  */
 
@@ -326,10 +332,15 @@ type EventRow = {
   created_at: string;
 };
 
-type MemberRow = { id: string; display_name: string };
+type MemberRow = {
+  id: string;
+  display_name: string;
+  role: Database["public"]["Enums"]["member_role"];
+};
 
 /**
- * Read the window's events plus the roster's display names, then summarize.
+ * Read the window's events plus the roster's display names, drop assistant
+ * members and their events, then summarize.
  *
  * Security: no `household_id` filter and no service-role key — RLS scopes the
  * read to the caller's household AND (since #17) to the household owner. The
@@ -355,20 +366,26 @@ export async function loadDashboardSummary(
       .select("event_type, member_id, created_at")
       .gte("created_at", windowStart(now).toISOString())
       .in("event_type", [...DASHBOARD_EVENT_TYPES]),
-    supabase.from("members").select("id, display_name"),
+    supabase.from("members").select("id, display_name, role"),
   ]);
 
   const readFailed = Boolean(eventsError) || Boolean(membersError);
 
-  const events = ((eventRows ?? []) as unknown as EventRow[]).map((row) => ({
-    eventType: row.event_type,
-    memberId: row.member_id,
-    createdAt: row.created_at,
-  }));
-  const members = ((memberRows ?? []) as unknown as MemberRow[]).map((row) => ({
-    id: row.id,
-    displayName: row.display_name,
-  }));
+  const roster = (memberRows ?? []) as unknown as MemberRow[];
+  const assistantIds = new Set(
+    roster.filter((row) => row.role === "assistant").map((row) => row.id),
+  );
+
+  const events = ((eventRows ?? []) as unknown as EventRow[])
+    .filter((row) => row.member_id === null || !assistantIds.has(row.member_id))
+    .map((row) => ({
+      eventType: row.event_type,
+      memberId: row.member_id,
+      createdAt: row.created_at,
+    }));
+  const members = roster
+    .filter((row) => !assistantIds.has(row.id))
+    .map((row) => ({ id: row.id, displayName: row.display_name }));
 
   return summarizeDashboard(events, members, { now, readFailed });
 }
