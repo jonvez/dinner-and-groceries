@@ -19,8 +19,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import type { MealType } from "@/lib/week/labels";
 
-import type { CommentRow, ReactionRow } from "./proposal-pool";
-
 type DbClient = SupabaseClient<Database>;
 
 type MemberRole = Database["public"]["Enums"]["member_role"];
@@ -53,6 +51,21 @@ export type MemberView = {
   displayName: string;
   userId: string;
   role: MemberRole;
+};
+
+export type ReactionRow = {
+  id: string;
+  proposal_id: string;
+  member_id: string;
+  kind: string;
+};
+
+export type CommentRow = {
+  id: string;
+  proposal_id: string;
+  member_id: string | null;
+  body: string;
+  created_at: string;
 };
 
 export type WeekBoard = {

@@ -58,7 +58,9 @@ export type IngredientPayload = {
 export type StepPayload = { id: string | null; body: string; notes: string[] };
 export type PhasePayload = { title: string; intro: string[]; steps: StepPayload[] };
 
-const SAVE_FAILED = "We couldn't save that recipe. Please try again.";
+export const SAVE_FAILED = "We couldn't save that recipe. Please try again.";
+/** The answer when an update's dish is gone (P0002): a bad id, or another household's. */
+export const RECIPE_NOT_FOUND = "That recipe no longer exists.";
 
 /**
  * Non-blank lines in order, each tagged with the section opened by the most
@@ -78,6 +80,27 @@ export function parseIngredientSections(text: string): { line: string; section: 
     out.push({ line, section });
   }
   return out;
+}
+
+/**
+ * The inverse of `parseIngredientSections`: grouped lines back to editable text.
+ * The syntax has no way to return to "no section", so an ungrouped group that
+ * follows a sectioned one is written under "## Other".
+ */
+export function serializeIngredients(
+  groups: readonly { section: string | null; lines: readonly string[] }[],
+): string {
+  const out: string[] = [];
+  let sectioned = false;
+  for (const group of groups) {
+    const header = group.section || (sectioned ? "Other" : null);
+    if (header !== null) {
+      out.push(`## ${header}`);
+      sectioned = true;
+    }
+    out.push(...group.lines);
+  }
+  return out.join("\n");
 }
 
 /**
@@ -189,7 +212,7 @@ export async function saveRecipe(
 
   const { data: dishId, error } = await supabase.rpc("save_recipe", { p_recipe: recipe });
   if (error || !dishId) {
-    if (error?.code === "P0002") return { ok: false, error: "That recipe no longer exists." };
+    if (error?.code === "P0002") return { ok: false, error: RECIPE_NOT_FOUND };
     return { ok: false, error: SAVE_FAILED };
   }
   return { ok: true, dishId };

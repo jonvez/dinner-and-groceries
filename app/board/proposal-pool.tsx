@@ -88,24 +88,9 @@ import {
   type ReactState,
 } from "./social-actions";
 import { slotDishAction, type SlotState } from "./slot-actions";
-import type { ProposalView } from "./week-core";
+import type { CommentRow, ProposalView, ReactionRow } from "./week-core";
 
-export type { ProposalView };
-
-export type ReactionRow = {
-  id: string;
-  proposal_id: string;
-  member_id: string;
-  kind: string;
-};
-
-export type CommentRow = {
-  id: string;
-  proposal_id: string;
-  member_id: string | null;
-  body: string;
-  created_at: string;
-};
+export type { CommentRow, ProposalView, ReactionRow };
 
 export type ProposalPoolProps = {
   householdId: string;

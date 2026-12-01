@@ -63,6 +63,9 @@ The first exception is `braces` / GHSA-vfj7-8cjw-p6xm, **expiring 2027-01-05** (
 **Update 2026-10-28:** GitHub withdrew GHSA-vfj7-8cjw-p6xm on 2026-10-23, so the exception went
 stale and was removed. The allowlist is now empty; the mechanism stays for the next unfixable one.
 
+**Update 2026-12-01:** the gate now audits both npm trees, the root and `mcp/` (which has its own
+lockfile), against the one allowlist. An exception is reported stale only if neither tree uses it.
+
 ## Consequences
 
 - The weekly audit goes green again and means something: red means a new or re-expired finding.

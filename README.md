@@ -17,15 +17,17 @@ list flowing from the agreed menu. See [`SPEC.md`](./SPEC.md) for the product de
 
 ```bash
 npm install
+npm ci --ignore-scripts --prefix mcp   # the MCP server's own deps; `npm test` needs them
 npm run dev        # http://localhost:3000
 ```
 
 ### Working in git worktrees (parallel dev)
 
 Each worktree must have its **own** `node_modules` — run `npm install` inside
-it. **Do NOT symlink `node_modules` to the primary checkout:** `git worktree
+it (and `npm ci --ignore-scripts --prefix mcp` for `mcp/`, which has its own
+`node_modules`). **Do NOT symlink `node_modules` to the primary checkout:** `git worktree
 remove --force` follows the symlink and deletes/corrupts the primary install.
-After removing a worktree, reinstall in the primary checkout (`npm install`) if
+After removing a worktree, reinstall in the primary checkout (`npm install`, then `npm ci --ignore-scripts --prefix mcp`) if
 anything shared was touched. (The local Supabase Docker stack is a single shared
 project — only one worktree should drive `db:start`/`db:reset` at a time.)
 
@@ -58,6 +60,7 @@ in the dashboard** (ADR 0003).
 
 ```bash
 npm install               # installs the pinned supabase CLI
+npm ci --ignore-scripts --prefix mcp   # MCP server deps (needed by `npm test`)
 npm run db:start          # boots Postgres, Auth, Studio, ... (first run pulls images)
 npm run db:status         # prints the local URL + anon key
 cp .env.example .env.local   # then paste the values from db:status

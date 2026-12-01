@@ -10,7 +10,7 @@
     "icons:generate": "node scripts/generate-icons.mjs",
     "audit:gate": "node scripts/audit-gate.mjs",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p mcp",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

@@ -28,9 +28,10 @@ jobs:
   # under the same check name — so branch protection stays satisfied while a
   # docs-only PR goes green in seconds instead of paying the ~10-min suite.
   # docs-only := every changed path is a Markdown file or under docs/. Anything
-  # under app/ lib/ supabase/ components/ e2e/ .github/ or a config file → full
-  # run (so a workflow change can never fast-path its own gates). Fails safe to
-  # a FULL run whenever the diff cannot be proven docs-only.
+  # under app/ lib/ supabase/ components/ e2e/ mcp/ .github/ or a config file →
+  # full run (so a workflow change can never fast-path its own gates; nothing
+  # under mcp/, Markdown included, counts as docs). Fails safe to a FULL run
+  # whenever the diff cannot be proven docs-only.
   # ---------------------------------------------------------------------------
   changes:
     name: Detect docs-only change
@@ -61,8 +62,9 @@ jobs:
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Any path that is NOT a .md file and NOT under docs/ forces a full run.
-          if echo "$files" | grep -qvE '(^docs/|\.md$)'; then
+          # Any path under mcp/, or any path that is NOT a .md file and NOT
+          # under docs/, forces a full run.
+          if echo "$files" | grep -q '^mcp/' || echo "$files" | grep -qvE '(^docs/|\.md$)'; then
             echo "Non-docs paths changed — running the full suite."
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
           else
@@ -92,6 +94,11 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # The MCP server has its own lockfile. Typecheck and tests load its
+      # packages; no install scripts run.
+      - name: Install MCP server dependencies
+        run: npm ci --ignore-scripts --prefix mcp
 
       - name: Lint
         run: npm run lint
@@ -274,6 +281,10 @@ jobs:
         if: ${{ needs.changes.outputs.docs_only != 'true' }}
         run: npm ci
 
+      - name: Install MCP server dependencies
+        if: ${{ needs.changes.outputs.docs_only != 'true' }}
+        run: npm ci --ignore-scripts --prefix mcp
+
       # GoTrue wants the Google OAuth env present at boot (config.toml references
       # it via env()); the E2E flows never touch Google — sessions are seeded via
       # email/password — so harmless non-secret placeholders suffice (same pattern
@@ -306,6 +317,17 @@ jobs:
       - name: Apply migrations (clean reset)
         if: ${{ needs.changes.outputs.docs_only != 'true' }}
         run: npx supabase db reset --local
+
+      # The MCP server against the stack just reset (#300): setup, approval, every
+      # kind of tool under RLS, and removal. The URL and anon key are the ones
+      # exported above; the test reads the e2e test-setup key that step already
+      # exports, for its one admin call. Nothing new is exported here.
+      - name: MCP integration test (local stack)
+        if: ${{ needs.changes.outputs.docs_only != 'true' }}
+        run: DG_INTEGRATION=1 npx vitest run mcp/integration.test.ts
+        env:
+          DG_SUPABASE_URL: ${{ env.NEXT_PUBLIC_SUPABASE_URL }}
+          DG_SUPABASE_ANON_KEY: ${{ env.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
 
       # NEXT_PUBLIC_* come from $GITHUB_ENV above (the running stack), so the
       # client bundle is inlined pointing at the ephemeral local Supabase.

@@ -21,7 +21,9 @@ export default defineConfig({
     // failure of YOUR branch. Observed 2026-09-09: 133 files / 7 failures on a
     // clean main, all of them another agent's work in progress.
     exclude: [
-      "node_modules",
+      // Any depth: `mcp/` installs its own dependencies, some of which publish
+      // their test files.
+      "**/node_modules/**",
       ".next",
       "e2e/**/*.spec.ts",
       ".claude/worktrees/**",

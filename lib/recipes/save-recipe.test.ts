@@ -6,6 +6,7 @@ import {
   ingredientsFromText,
   parseIngredientSections,
   saveRecipe,
+  serializeIngredients,
   type RecipeInput,
 } from "./save-recipe";
 
@@ -27,6 +28,70 @@ describe("parseIngredientSections", () => {
 
   it("returns nothing for blank text", () => {
     expect(parseIngredientSections("  \n\n")).toEqual([]);
+  });
+});
+
+describe("serializeIngredients", () => {
+  /** Consecutive lines sharing a section form one group, as the recipe is read back. */
+  const grouped = (rows: ReturnType<typeof parseIngredientSections>) => {
+    const groups: { section: string | null; lines: string[] }[] = [];
+    for (const { line, section } of rows) {
+      const last = groups[groups.length - 1];
+      if (last && last.section === section) last.lines.push(line);
+      else groups.push({ section, lines: [line] });
+    }
+    return groups;
+  };
+
+  it("writes a '## Section' line before each sectioned group, and none before a leading ungrouped one", () => {
+    expect(
+      serializeIngredients([
+        { section: null, lines: ["1 lb rigatoni"] },
+        { section: "Filling", lines: ["12 oz ricotta", "2 eggs"] },
+        { section: "Topping", lines: ["1 cup red sauce"] },
+      ]),
+    ).toBe(
+      [
+        "1 lb rigatoni",
+        "## Filling",
+        "12 oz ricotta",
+        "2 eggs",
+        "## Topping",
+        "1 cup red sauce",
+      ].join("\n"),
+    );
+  });
+
+  it("writes an ungrouped group that follows a sectioned one under '## Other'", () => {
+    const text = serializeIngredients([
+      { section: "A", lines: ["salt"] },
+      { section: null, lines: ["pepper"] },
+    ]);
+
+    expect(text).toBe("## A\nsalt\n## Other\npepper");
+    expect(parseIngredientSections(text)).toEqual([
+      { line: "salt", section: "A" },
+      { line: "pepper", section: "Other" },
+    ]);
+  });
+
+  it("writes nothing for no groups", () => {
+    expect(serializeIngredients([])).toBe("");
+  });
+
+  it.each([
+    ["ungrouped only", "2 cups flour\n1 tsp salt"],
+    ["sections only", "## Dough\n2 cups flour\n## Sauce\n1 cup red sauce"],
+    ["ungrouped, then sections", "1 lb rigatoni\n\n## Filling\n  2 eggs  \n##  Topping \nbasil"],
+    ["a repeated section name", "## A\nsalt\n## B\npepper\n## A\noil"],
+    [
+      "marker look-alikes and markup",
+      "##\n##tight\n- 2 eggs\n1. flour\n* **y** [[x]]\n## ## Nested\n## 1. Numbered\n### deep",
+    ],
+  ])("preserves lines and sections through parseIngredientSections: %s", (_name, source) => {
+    const rows = parseIngredientSections(source);
+
+    expect(parseIngredientSections(serializeIngredients(grouped(rows)))).toEqual(rows);
   });
 });
 

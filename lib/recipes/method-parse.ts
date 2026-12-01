@@ -58,6 +58,38 @@ export function parseMethod(method: string): Phase[] {
   return phases;
 }
 
+/** An intro line that, written bare, would parse as a header, step or note. */
+const NEEDS_BULLET = /^(?:## |\d+\.\s|[-*]\s)/;
+
+/**
+ * The inverse of `parseMethod`: phases back to editable method text, such that
+ * parsing it again yields the same phases. Expects parser-shaped data (trimmed,
+ * single-line strings; only the first phase untitled). An intro line that looks
+ * like markup is written as a bullet, which, ahead of the phase's first step,
+ * parses back as intro.
+ */
+export function serializeMethod(
+  phases: readonly {
+    title: string;
+    intro: readonly string[];
+    steps: readonly { body: string; notes: readonly string[] }[];
+  }[],
+): string {
+  let n = 0;
+  return phases
+    .map((phase) =>
+      [
+        ...(phase.title ? [`## ${phase.title}`] : []),
+        ...phase.intro.map((line) => (NEEDS_BULLET.test(line) ? `- ${line}` : line)),
+        ...phase.steps.flatMap((step) => {
+          n += 1;
+          return [`${n}. ${step.body}`, ...step.notes.map((note) => `- ${note}`)];
+        }),
+      ].join("\n"),
+    )
+    .join("\n\n");
+}
+
 export function parseSpans(text: string): Span[] {
   // A chip's text excludes "[" as well as "]". With only "]" excluded, a run of
   // "[" matched from every offset and the split went quadratic (a stored DoS:

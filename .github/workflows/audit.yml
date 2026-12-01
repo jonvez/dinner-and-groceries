@@ -40,6 +40,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The MCP server has its own lockfile, which the gate audits too.
+      - name: Install MCP server dependencies
+        run: npm ci --ignore-scripts --prefix mcp
+
       # npm audit, minus the advisories in audit-allowlist.json — each one
       # scoped to a single GHSA on a single package, and expiring (ADR 0016).
       # Anything else at moderate or above still fails.

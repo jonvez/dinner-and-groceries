@@ -8,6 +8,9 @@
  * above EXCEPT ones named in `audit-allowlist.json`, and each exception there
  * is scoped to one advisory on one package, carries a reason, and expires.
  *
+ * Every npm tree in the repo (the app, and `mcp/` with its own lockfile) is
+ * audited against the one allowlist.
+ *
  * ## What it deliberately does not do
  *
  * - It does not drop dev dependencies (`--omit=dev`). Dev tools run on Jon's
@@ -31,6 +34,8 @@ import { fileURLToPath } from "node:url";
 const SEVERITY_RANK = { info: 0, low: 1, moderate: 2, high: 3, critical: 4 };
 const MIN_SEVERITY = "moderate";
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Directories with their own lockfile, relative to the repo root. */
+const TREES = ["", "mcp/"];
 
 function validateException(e, i) {
   for (const field of ["advisory", "package", "expires", "reason"]) {
@@ -95,23 +100,49 @@ export function evaluateAudit(report, allowlist, today) {
   return { ok: blocking.length === 0 && expired.length === 0, blocking, allowed, expired, stale };
 }
 
+/**
+ * One verdict over several trees. An exception is stale only if NO tree used
+ * it; every finding is tagged with the tree it came from.
+ *
+ * @param {{tree: string, result: ReturnType<typeof evaluateAudit>}[]} runs
+ *   one `evaluateAudit` result per tree, all judged against the same allowlist
+ *   object
+ */
+export function combineAudits(runs) {
+  // `every` over nothing is true, which would pass an audit that never ran.
+  if (runs.length === 0) throw new Error("no tree was audited");
+  const tagged = (key) => runs.flatMap(({ tree, result }) => result[key].map((a) => ({ ...a, tree })));
+  return {
+    ok: runs.every(({ result }) => result.ok),
+    blocking: tagged("blocking"),
+    allowed: tagged("allowed"),
+    expired: tagged("expired"),
+    stale: runs[0].result.stale.filter((e) => runs.every(({ result }) => result.stale.includes(e))),
+  };
+}
+
+function auditTree(cwd) {
+  // npm audit exits non-zero whenever it finds anything, so the exit code
+  // says nothing here; the JSON on stdout is what gets judged.
+  const run = spawnSync("npm", ["audit", "--json"], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (run.error) throw run.error;
+  return JSON.parse(run.stdout);
+}
+
 function main() {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const allowlist = JSON.parse(readFileSync(`${root}audit-allowlist.json`, "utf8"));
-  // npm audit exits non-zero whenever it finds anything, so the exit code
-  // says nothing here; the JSON on stdout is what gets judged.
-  const run = spawnSync("npm", ["audit", "--json"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (run.error) throw run.error;
-  const report = JSON.parse(run.stdout);
   const today = new Date().toISOString().slice(0, 10);
-  const r = evaluateAudit(report, allowlist, today);
+  const r = combineAudits(
+    TREES.map((tree) => ({ tree, result: evaluateAudit(auditTree(`${root}${tree}`), allowlist, today) })),
+  );
 
-  const line = (a) => `  ${a.severity.padEnd(8)} ${a.package}  ${a.id}  ${a.title ?? ""}`;
+  const line = (a) => `  ${a.severity.padEnd(8)} ${a.tree}${a.package}  ${a.id}  ${a.title ?? ""}`;
   for (const a of r.allowed) console.log(`ALLOWED until ${a.expires}:\n${line(a)}\n    reason: ${a.reason}`);
   for (const e of r.stale) console.log(`STALE exception (matches nothing; remove it): ${e.package} ${e.advisory}`);
   for (const a of r.expired) console.error(`EXPIRED exception (${a.expires}), re-review or remove:\n${line(a)}`);
   for (const a of r.blocking) console.error(`BLOCKING:\n${line(a)}`);
-  console.log(r.ok ? "audit gate: pass" : "audit gate: FAIL — run `npm audit` for details");
+  console.log(r.ok ? "audit gate: pass" : "audit gate: FAIL — run `npm audit` (or `npm audit --prefix mcp`) for details");
   process.exit(r.ok ? 0 : 1);
 }
 
