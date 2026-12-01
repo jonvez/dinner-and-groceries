@@ -34,6 +34,50 @@ export type Database = {
   }
   public: {
     Tables: {
+      assistant_requests: {
+        Row: {
+          decided_at: string | null
+          decided_by: string | null
+          decision: string | null
+          display_name: string
+          household_id: string
+          id: string
+          requested_at: string
+          requester_email: string | null
+          user_id: string
+        }
+        Insert: {
+          decided_at?: string | null
+          decided_by?: string | null
+          decision?: string | null
+          display_name: string
+          household_id: string
+          id?: string
+          requested_at?: string
+          requester_email?: string | null
+          user_id: string
+        }
+        Update: {
+          decided_at?: string | null
+          decided_by?: string | null
+          decision?: string | null
+          display_name?: string
+          household_id?: string
+          id?: string
+          requested_at?: string
+          requester_email?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "assistant_requests_household_id_fkey"
+            columns: ["household_id"]
+            isOneToOne: false
+            referencedRelation: "households"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       catalog_items: {
         Row: {
           added_count: number
@@ -805,6 +849,10 @@ export type Database = {
         Args: { p_display_name: string; p_token: string }
         Returns: string
       }
+      approve_assistant_request: {
+        Args: { p_request_id: string }
+        Returns: string
+      }
       consume_invite: { Args: { p_token: string }; Returns: string }
       create_household: {
         Args: { p_display_name: string; p_name: string }
@@ -818,8 +866,17 @@ export type Database = {
           section_position: number
         }[]
       }
+      deny_assistant_request: {
+        Args: { p_request_id: string }
+        Returns: undefined
+      }
       is_assistant_account: { Args: never; Returns: boolean }
+      is_household_assistant: { Args: never; Returns: boolean }
       is_household_owner: { Args: never; Returns: boolean }
+      request_assistant_membership: {
+        Args: { p_display_name: string; p_token: string }
+        Returns: string
+      }
       save_recipe: { Args: { p_recipe: Json }; Returns: string }
     }
     Enums: {
