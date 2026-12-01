@@ -7,7 +7,7 @@ import type { DbClient } from "../client";
 import { BAD_DATE, NOT_FOUND_RECIPE, WRITE_FAILED } from "./context";
 import { RAW_ERROR, callsTo, fakeSupabase } from "./test-fakes";
 import type { FakeCall, FakeOptions } from "./test-fakes";
-import { WRITE_TOOLS } from "./write-tools";
+import { KEEP_TEXT_ERROR, WRITE_TOOLS } from "./write-tools";
 
 const APP_URL = "https://app.example.test";
 const DISH_ID = "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -258,6 +258,110 @@ describe("save_recipe", () => {
         tags: ["quick", "veg"],
       });
     });
+
+    it.each(["", "   \n "])(
+      "refuses blank ingredients_text (%j) over stored ingredients, and writes nothing",
+      async (blank) => {
+        const { client, calls } = fakeSupabase({
+          tables: storedTables(),
+          rpc: { save_recipe: { data: DISH_ID } },
+        });
+
+        const result = await run("save_recipe", client, {
+          id: DISH_ID,
+          ...text,
+          ingredients_text: blank,
+        });
+
+        expect(result).toEqual({ ok: false, error: KEEP_TEXT_ERROR });
+        expect(callsTo(calls, "rpc:save_recipe")).toEqual([]);
+        expect(writesIn(calls)).toEqual([]);
+      },
+    );
+
+    it.each(["", "  \n "])(
+      "refuses blank method_text (%j) over a stored method, and writes nothing",
+      async (blank) => {
+        const { client, calls } = fakeSupabase({
+          tables: {
+            ...storedTables(),
+            dish_phases: { data: [{ id: "p1", title: "", intro: [] }] },
+            dish_steps: {
+              data: [{ id: "s1", phase_id: "p1", position: 0, body: "Chop.", notes: [] }],
+            },
+          },
+          rpc: { save_recipe: { data: DISH_ID } },
+        });
+
+        const result = await run("save_recipe", client, {
+          id: DISH_ID,
+          ...text,
+          method_text: blank,
+        });
+
+        expect(result).toEqual({ ok: false, error: KEEP_TEXT_ERROR });
+        expect(callsTo(calls, "rpc:save_recipe")).toEqual([]);
+        expect(writesIn(calls)).toEqual([]);
+      },
+    );
+
+    it("saves a retitle that sends get_recipe's own text back, leaving the rest as stored", async () => {
+      const { client, calls } = fakeSupabase({
+        tables: {
+          ...storedTables(),
+          dish_phases: { data: [{ id: "p1", title: "", intro: [] }] },
+          dish_steps: {
+            data: [{ id: "s1", phase_id: "p1", position: 0, body: "Chop.", notes: [] }],
+          },
+        },
+        rpc: { save_recipe: { data: DISH_ID } },
+      });
+
+      const result = await run("save_recipe", client, {
+        id: DISH_ID,
+        title: "Better soup",
+        ingredients_text: "1 leek",
+        method_text: "1. Chop.",
+      });
+
+      expect(result.ok).toBe(true);
+      expect(savedRecipe(calls)).toMatchObject({
+        title: "Better soup",
+        servings: "4 bowls",
+        ingredients: [expect.objectContaining({ raw_text: "1 leek" })],
+      });
+    });
+
+    it("allows blank text when the stored recipe has none of that kind", async () => {
+      const { client, calls } = fakeSupabase({
+        tables: { ...storedTables(), ingredients: { data: [] } },
+        rpc: { save_recipe: { data: DISH_ID } },
+      });
+
+      const result = await run("save_recipe", client, {
+        id: DISH_ID,
+        ...text,
+        ingredients_text: "",
+        method_text: "",
+      });
+
+      expect(result.ok).toBe(true);
+      expect(callsTo(calls, "rpc:save_recipe")).toHaveLength(1);
+    });
+
+    it.each(["javascript:alert(1)", "not a url"])(
+      "keeps the stored source_url when the input one (%j) is unusable",
+      async (bad) => {
+        const { client, calls } = fakeSupabase({
+          tables: storedTables(),
+          rpc: { save_recipe: { data: DISH_ID } },
+        });
+
+        await run("save_recipe", client, { id: DISH_ID, ...text, source_url: bad });
+
+        expect(savedRecipe(calls).source_url).toBe("https://recipes.test/soup");
+      },
+    );
 
     it("emits no event, even with a source URL", async () => {
       const { client, calls } = fakeSupabase({

@@ -79,11 +79,15 @@ function saveErrorMessage(error: string): string {
   return error;
 }
 
+/** An update that would blank text the recipe has: refused rather than wiping it. */
+export const KEEP_TEXT_ERROR =
+  "ingredients_text and method_text replace the recipe's. To keep them, send the text get_recipe returned.";
+
 const saveRecipeTool = defineTool(
   {
     name: "save_recipe",
     description:
-      "Create a recipe, or update one by id. ingredients_text is one ingredient per line, with '## Section' lines for groups; method_text is numbered steps ('1. ...'), with '## Phase' lines for phases and '- ' lines for notes on the step above (the format get_recipe returns). On an update, the ingredients and method are replaced by the text given, so start from get_recipe's text; any other field left out (servings, source_url, times, tags, the photo) keeps its saved value. Returns the recipe's id and URL.",
+      "Create a recipe, or update one by id. ingredients_text is one ingredient per line, with '## Section' lines for groups; method_text is numbered steps ('1. ...'), with '## Phase' lines for phases and '- ' lines for notes on the step above (the format get_recipe returns). On an update, the ingredients and method are replaced by the text given, so to change only the title or servings, pass get_recipe's ingredientsText and methodText unchanged (blank text over a recipe that has some is refused); any other field left out (servings, source_url, times, tags, the photo) keeps its saved value. Returns the recipe's id and URL.",
     inputSchema: {
       id: z.uuid().optional().describe("The recipe to update. Leave out to create a new one."),
       title: z.string().min(1).max(200),
@@ -124,11 +128,26 @@ const saveRecipeTool = defineTool(
         const stored = await loadRecipeDetail(reads.client, input.id);
         if (reads.failed()) return fail(WRITE_FAILED);
         if (!stored) return fail(NOT_FOUND_RECIPE);
+        // Both texts are required, so a model that only means to retitle may send
+        // "" as filler. The RPC would delete every ingredient or step for it.
+        if (
+          (input.ingredients_text.trim() === "" && stored.ingredientGroups.length > 0) ||
+          (input.method_text.trim() === "" && stored.method !== null)
+        ) {
+          return fail(KEEP_TEXT_ERROR);
+        }
+        // A non-blank source_url that isn't http(s) would be scrubbed to null and
+        // erase the stored one; keep the stored one. A blank one still clears it.
+        const unusableUrl =
+          input.source_url !== undefined &&
+          input.source_url.trim() !== "" &&
+          safeHttpUrl(input.source_url) === null;
+        const sourceUrl = unusableUrl ? stored.sourceUrl : (input.source_url ?? stored.sourceUrl);
         recipe = {
           ...fields,
           id: input.id,
           imageUrl: stored.imageUrl,
-          sourceUrl: input.source_url ?? stored.sourceUrl,
+          sourceUrl,
           servings: input.servings ?? stored.servings,
           prepMinutes: input.prep_minutes ?? stored.prepMinutes,
           cookMinutes: input.cook_minutes ?? stored.cookMinutes,
