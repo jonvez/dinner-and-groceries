@@ -305,6 +305,75 @@ describe("save_recipe", () => {
       },
     );
 
+    it.each(["## Produce", "## Produce\n\n## Dairy\n"])(
+      "refuses ingredients_text (%j) that parses to no ingredients over stored ones, and writes nothing",
+      async (headersOnly) => {
+        const { client, calls } = fakeSupabase({
+          tables: storedTables(),
+          rpc: { save_recipe: { data: DISH_ID } },
+        });
+
+        const result = await run("save_recipe", client, {
+          id: DISH_ID,
+          ...text,
+          ingredients_text: headersOnly,
+        });
+
+        expect(result).toEqual({ ok: false, error: KEEP_TEXT_ERROR });
+        expect(callsTo(calls, "rpc:save_recipe")).toEqual([]);
+        expect(writesIn(calls)).toEqual([]);
+      },
+    );
+
+    const storedWithSteps = (): FakeOptions["tables"] => ({
+      ...storedTables(),
+      dish_phases: { data: [{ id: "p1", title: "", intro: [] }] },
+      dish_steps: {
+        data: [{ id: "s1", phase_id: "p1", position: 0, body: "Chop.", notes: [] }],
+      },
+    });
+
+    it.each(["## Phase", "Just stir it until done.", "- a note\n## Later"])(
+      "refuses method_text (%j) that parses to no steps over stored steps, and writes nothing",
+      async (noSteps) => {
+        const { client, calls } = fakeSupabase({
+          tables: storedWithSteps(),
+          rpc: { save_recipe: { data: DISH_ID } },
+        });
+
+        const result = await run("save_recipe", client, {
+          id: DISH_ID,
+          ...text,
+          method_text: noSteps,
+        });
+
+        expect(result).toEqual({ ok: false, error: KEEP_TEXT_ERROR });
+        expect(callsTo(calls, "rpc:save_recipe")).toEqual([]);
+        expect(writesIn(calls)).toEqual([]);
+      },
+    );
+
+    it("allows prose over a stored method that has intro text but no steps", async () => {
+      // Reachable: a save of prose alone stores a phase with intro and no steps.
+      const { client, calls } = fakeSupabase({
+        tables: {
+          ...storedTables(),
+          dish_phases: { data: [{ id: "p1", title: "", intro: ["Stir it."] }] },
+          dish_steps: { data: [] },
+        },
+        rpc: { save_recipe: { data: DISH_ID } },
+      });
+
+      const result = await run("save_recipe", client, {
+        id: DISH_ID,
+        ...text,
+        method_text: "Stir it well.",
+      });
+
+      expect(result.ok).toBe(true);
+      expect(callsTo(calls, "rpc:save_recipe")).toHaveLength(1);
+    });
+
     it("saves a retitle that sends get_recipe's own text back, leaving the rest as stored", async () => {
       const { client, calls } = fakeSupabase({
         tables: {

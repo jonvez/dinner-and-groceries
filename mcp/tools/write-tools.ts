@@ -23,9 +23,11 @@ import {
 } from "@/app/grocery/mutations-core";
 import { loadRecipeDetail } from "@/app/recipes/[id]/detail-core";
 import { emitEvent } from "@/lib/analytics/events";
+import { countSteps, parseMethod } from "@/lib/recipes/method-parse";
 import {
   RECIPE_NOT_FOUND,
   SAVE_FAILED,
+  parseIngredientSections,
   saveRecipe,
 } from "@/lib/recipes/save-recipe";
 import type { RecipeInput } from "@/lib/recipes/save-recipe";
@@ -87,7 +89,7 @@ const saveRecipeTool = defineTool(
   {
     name: "save_recipe",
     description:
-      "Create a recipe, or update one by id. ingredients_text is one ingredient per line, with '## Section' lines for groups; method_text is numbered steps ('1. ...'), with '## Phase' lines for phases and '- ' lines for notes on the step above (the format get_recipe returns). On an update, the ingredients and method are replaced by the text given, so to change only the title or servings, pass get_recipe's ingredientsText and methodText unchanged (blank text over a recipe that has some is refused); any other field left out (servings, source_url, times, tags, the photo) keeps its saved value. Returns the recipe's id and URL.",
+      "Create a recipe, or update one by id. ingredients_text is one ingredient per line, with '## Section' lines for groups; method_text is numbered steps ('1. ...'), with '## Phase' lines for phases and '- ' lines for notes on the step above (the format get_recipe returns). On an update, the ingredients and method are replaced by the text given, so to change only the title or servings, pass get_recipe's ingredientsText and methodText unchanged (text that parses to no ingredients or no steps, over a recipe that has some, is refused); any other field left out (servings, source_url, times, tags, the photo) keeps its saved value. Returns the recipe's id and URL.",
     inputSchema: {
       id: z.uuid().optional().describe("The recipe to update. Leave out to create a new one."),
       title: z.string().min(1).max(200),
@@ -129,10 +131,16 @@ const saveRecipeTool = defineTool(
         if (reads.failed()) return fail(WRITE_FAILED);
         if (!stored) return fail(NOT_FOUND_RECIPE);
         // Both texts are required, so a model that only means to retitle may send
-        // "" as filler. The RPC would delete every ingredient or step for it.
+        // "" (or a bare "## Header", or prose with no numbered step) as filler.
+        // The RPC replaces ingredients and steps with whatever the text parses
+        // to, so judge the parse, not the blankness. These are the parsers
+        // saveRecipe runs (it doesn't expose its result); if it ever parses
+        // differently, this guard must follow.
+        const storedHasSteps = (stored.method?.phases ?? []).some((p) => p.steps.length > 0);
         if (
-          (input.ingredients_text.trim() === "" && stored.ingredientGroups.length > 0) ||
-          (input.method_text.trim() === "" && stored.method !== null)
+          (stored.ingredientGroups.length > 0 &&
+            parseIngredientSections(input.ingredients_text).length === 0) ||
+          (storedHasSteps && countSteps(parseMethod(input.method_text)) === 0)
         ) {
           return fail(KEEP_TEXT_ERROR);
         }
