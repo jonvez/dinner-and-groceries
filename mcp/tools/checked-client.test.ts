@@ -61,6 +61,27 @@ describe("checkReads", () => {
     expect(reads.failed()).toBe(true);
   });
 
+  it("notes a real supabase-js RPC error", async () => {
+    const reads = checkReads(
+      realClient((url) => (url.includes("/rpc/") ? json(400, RAW_ERROR) : json(200, []))),
+    );
+
+    const { data, error } = await reads.client.rpc("current_household_id");
+
+    expect(data).toBeNull();
+    expect(error).not.toBeNull();
+    expect(reads.failed()).toBe(true);
+  });
+
+  it("stays clean when a real supabase-js RPC succeeds", async () => {
+    const reads = checkReads(realClient(() => json(200, "h1")));
+
+    const { data } = await reads.client.rpc("current_household_id");
+
+    expect(data).toBe("h1");
+    expect(reads.failed()).toBe(false);
+  });
+
   it("notes an RPC error", async () => {
     const { client } = fakeSupabase({ rpc: { current_household_id: { error: RAW_ERROR } } });
     const reads = checkReads(client);

@@ -1,7 +1,10 @@
 /**
  * A fake Supabase client for the tool tests: every query is recorded, filters
  * are not applied, and each table (or RPC) answers with the result it is given.
- * `maybeSingle()`/`single()` answer with the first row, or null.
+ * `maybeSingle()`/`single()` answer with the first row. With no rows,
+ * `maybeSingle()` answers null and `single()` answers PostgREST's PGRST116
+ * error, as the real client does (so a tool that reads a "may not exist" row
+ * with `single()` fails here the way it would in production).
  */
 import type { DbClient } from "../client";
 
@@ -26,15 +29,26 @@ export const RAW_ERROR = {
   code: "42P01",
 };
 
+/** What PostgREST answers when `single()` finds no row. */
+export const NO_ROWS_ERROR = {
+  code: "PGRST116",
+  message: "JSON object requested, multiple (or no) rows returned",
+  details: "The result contains 0 rows",
+  hint: null,
+};
+
 export function fakeSupabase(options: FakeOptions = {}) {
   const calls: FakeCall[] = [];
 
   function builder(table: string, result: FakeResult) {
-    let single = false;
+    let single: "maybeSingle" | "single" | null = null;
     const settle = () => {
       const error = result.error ?? null;
-      if (!single) return { data: result.data ?? null, error };
+      if (single === null) return { data: result.data ?? null, error };
       const rows = Array.isArray(result.data) ? result.data : [];
+      if (rows.length === 0 && single === "single" && error === null) {
+        return { data: null, error: NO_ROWS_ERROR };
+      }
       return { data: rows[0] ?? null, error };
     };
     const target: Record<string, unknown> = {
@@ -48,7 +62,7 @@ export function fakeSupabase(options: FakeOptions = {}) {
         if (typeof prop !== "string") return undefined;
         return (...args: unknown[]) => {
           calls.push({ table, method: prop, args });
-          if (prop === "maybeSingle" || prop === "single") single = true;
+          if (prop === "maybeSingle" || prop === "single") single = prop;
           return chain;
         };
       },

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { AuthApiError, AuthRetryableFetchError, AuthSessionMissingError } from "@supabase/supabase-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { ServiceUnavailableError, SetupRequiredError } from "../client";
@@ -123,6 +123,24 @@ describe("buildContext", () => {
 
     expect(result).toEqual({ ok: false, error: READ_FAILED });
     expectNoRawText(result);
+  });
+
+  it("asks the auth server once, so a later blip can't read as NOT_A_MEMBER", async () => {
+    const { client } = fakeSupabase(memberTables());
+    // The first answer is the verified user; any later one is an outage.
+    const getUser = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { user: { id: "user-1" } }, error: null })
+      .mockResolvedValue({
+        data: { user: null },
+        error: new AuthRetryableFetchError("raw auth text", 0),
+      });
+    (client.auth as unknown as { getUser: typeof getUser }).getUser = getUser;
+
+    const result = await buildContext(client, APP_URL);
+
+    expect(result.ok).toBe(true);
+    expect(getUser).toHaveBeenCalledTimes(1);
   });
 
   it("answers READ_FAILED when the client throws a raw error", async () => {

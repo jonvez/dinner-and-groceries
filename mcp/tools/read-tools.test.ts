@@ -113,6 +113,23 @@ describe("list_recipes", () => {
     expect(callsTo(calls, "dishes", "ilike")).toEqual([]);
   });
 
+  // PostgREST reads `*` in a like pattern as `%`, and it can't be escaped.
+  it("drops *, which PostgREST would treat as a wildcard", async () => {
+    const { client, calls } = fakeSupabase({ tables: { dishes } });
+
+    await run("list_recipes", client, { query: "a*b" });
+
+    expect(callsTo(calls, "dishes", "ilike")[0].args).toEqual(["title", "%ab%"]);
+  });
+
+  it("ignores a query that is only *", async () => {
+    const { client, calls } = fakeSupabase({ tables: { dishes } });
+
+    await run("list_recipes", client, { query: " ** " });
+
+    expect(callsTo(calls, "dishes", "ilike")).toEqual([]);
+  });
+
   it("rejects a long query and an out-of-range limit", () => {
     expect(rejects("list_recipes", { query: "x".repeat(101) })).toBe(true);
     expect(rejects("list_recipes", { query: "x".repeat(100) })).toBe(false);

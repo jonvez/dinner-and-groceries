@@ -48,7 +48,10 @@ const listRecipes = defineTool({
   },
   handler: async (ctx, { query, limit }) => {
     let request = ctx.supabase.from("dishes").select("id, title");
-    const words = query?.trim();
+    // PostgREST reads `*` in a like pattern as `%`, and an escaped `\*` turns
+    // into a literal `\%`, so it can't be escaped: drop it instead. Nobody
+    // searches recipe titles for a literal `*`.
+    const words = query?.replace(/\*/g, "").trim();
     if (words) request = request.ilike("title", `%${escapeLike(words)}%`);
     const { data, error } = await request
       .order("created_at", { ascending: false })

@@ -64,7 +64,15 @@ export async function buildContext(
     if (!data.user) return fail(NOT_SIGNED_IN);
 
     const reads = checkReads(supabase);
-    const actor = await resolveActor(reads.client);
+    // resolveActor asks for the user again; hand it the one just verified, so
+    // a blip on a second request can't read as "no membership".
+    const verified = { data: { user: data.user }, error: null };
+    const actorView = {
+      auth: { getUser: async () => verified },
+      from: reads.client.from.bind(reads.client),
+      rpc: reads.client.rpc.bind(reads.client),
+    } as unknown as Pick<DbClient, "auth" | "rpc" | "from">;
+    const actor = await resolveActor(actorView);
     // resolveActor reads a failed query as "no membership"; that would send
     // the user to the owner over what was really an outage.
     if (reads.failed()) return fail(READ_FAILED);
