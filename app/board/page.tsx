@@ -11,14 +11,10 @@ import {
 import { formatWeekRange } from "@/lib/week/labels";
 import { getOrCreateWeek, loadWeekSettings } from "@/lib/week/open-week";
 
-import { BoardGrid, type SlottedDishView } from "./board-grid";
-import {
-  ProposalPool,
-  type CommentRow,
-  type ProposalView,
-  type ReactionRow,
-} from "./proposal-pool";
+import { BoardGrid } from "./board-grid";
+import { ProposalPool } from "./proposal-pool";
 import { ProposeForm, type LibraryDish } from "./propose-form";
+import { loadWeekBoard, type WeekBoard } from "./week-core";
 
 // Per-user, session-dependent (and it lazily writes the week row): never
 // prerender at build time.
@@ -72,94 +68,29 @@ export default async function BoardPage({
 
   const weekId = week?.ok ? week.weekId : null;
 
-  // 4) The week's proposal pool (+ dish + proposer) and the recyclable library.
-  let proposals: ProposalView[] = [];
-  if (weekId) {
-    const { data } = await supabase
-      .from("proposals")
-      .select(
-        "id, dish_id, created_at, note, dish:dishes(title, source_url), proposer:members(display_name)",
-      )
-      .eq("week_id", weekId)
-      .order("created_at", { ascending: true });
-
-    proposals = (data ?? []).map((row) => {
-      const dish = row.dish as { title: string; source_url: string | null } | null;
-      const proposer = row.proposer as { display_name: string } | null;
-      return {
-        id: row.id,
-        dishId: row.dish_id,
-        createdAt: row.created_at,
-        title: dish?.title ?? "Untitled dish",
-        note: row.note,
-        sourceUrl: dish?.source_url ?? null,
-        proposerName: proposer?.display_name ?? null,
+  // 4) The week's pool, slotted dishes, members, reactions and comments. All
+  //    RLS-scoped; the queries live in `./week-core`.
+  const board: WeekBoard = weekId
+    ? await loadWeekBoard(supabase, weekId)
+    : {
+        proposals: [],
+        slotted: [],
+        members: [],
+        reactions: [],
+        comments: [],
       };
-    });
-  }
+  const currentMemberId =
+    board.members.find((m) => m.userId === user?.id)?.id ?? "";
+  const memberNames: Record<string, string> = Object.fromEntries(
+    board.members.map((m) => [m.id, m.displayName]),
+  );
 
-  // The week's slotted dishes (issue #10): every slot_dishes row in this week's
-  // slots, with its day+meal target and dish title. RLS scopes both tables to the
-  // household. Rendered into the grid cells (with tap-to-unslot).
-  let slotted: SlottedDishView[] = [];
-  if (weekId) {
-    const { data: slotRows } = await supabase
-      .from("slots")
-      .select("day_of_week, meal_type, slot_dishes(id, dish_id, dish:dishes(title))")
-      .eq("week_id", weekId);
-
-    slotted = (slotRows ?? []).flatMap((slot) => {
-      const rows =
-        (slot.slot_dishes as
-          | { id: string; dish_id: string; dish: { title: string } | null }[]
-          | null) ?? [];
-      return rows.map((sd) => ({
-        slotDishId: sd.id,
-        dishId: sd.dish_id,
-        title: sd.dish?.title ?? "Untitled dish",
-        dayOfWeek: slot.day_of_week,
-        mealType: slot.meal_type,
-      }));
-    });
-  }
-
+  // 5) The recyclable dish library, for "propose again".
   const { data: libraryRows } = await supabase
     .from("dishes")
     .select("id, title")
     .order("title", { ascending: true });
   const libraryDishes: LibraryDish[] = libraryRows ?? [];
-
-  // 5) The week's social signals (issue #9): reactions + comments for the pool's
-  //    proposals, plus the member id->name map for attribution. All RLS-scoped.
-  //    This server fetch is the correctness baseline — the board works fully
-  //    without Realtime; Realtime only pushes subsequent changes live.
-  const { data: memberRows } = await supabase
-    .from("members")
-    .select("id, display_name, user_id");
-  const members = memberRows ?? [];
-  const currentMemberId =
-    members.find((m) => m.user_id === user?.id)?.id ?? "";
-  const memberNames: Record<string, string> = Object.fromEntries(
-    members.map((m) => [m.id, m.display_name]),
-  );
-
-  let reactions: ReactionRow[] = [];
-  let comments: CommentRow[] = [];
-  if (proposals.length > 0) {
-    const proposalIds = proposals.map((p) => p.id);
-    const { data: reactionRows } = await supabase
-      .from("reactions")
-      .select("id, proposal_id, member_id, kind")
-      .in("proposal_id", proposalIds);
-    reactions = reactionRows ?? [];
-
-    const { data: commentRows } = await supabase
-      .from("comments")
-      .select("id, proposal_id, member_id, body, created_at")
-      .in("proposal_id", proposalIds)
-      .order("created_at", { ascending: true });
-    comments = commentRows ?? [];
-  }
 
   const prevWeek = addWeeks(weekStart, -1);
   const nextWeek = addWeeks(weekStart, 1);
@@ -220,7 +151,7 @@ export default async function BoardPage({
             <BoardGrid
               weekStart={weekStart}
               weekStartDay={weekStartDay}
-              slotted={slotted}
+              slotted={board.slotted}
             />
             <ProposalPool
               householdId={householdId ?? ""}
@@ -231,9 +162,9 @@ export default async function BoardPage({
               currentMemberId={currentMemberId}
               weekStart={weekStart}
               weekStartDay={weekStartDay}
-              initialProposals={proposals}
-              initialReactions={reactions}
-              initialComments={comments}
+              initialProposals={board.proposals}
+              initialReactions={board.reactions}
+              initialComments={board.comments}
               memberNames={memberNames}
             />
             <section className="border-border space-y-4 rounded-lg border p-4">
