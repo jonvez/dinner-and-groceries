@@ -34,6 +34,7 @@ import { createMcpServer } from "./register-tools";
 import { MemoryStore } from "./secret-store";
 import { runSetup } from "./setup-flow";
 import { NOT_A_MEMBER, NOT_FOUND_RECIPE, buildContext } from "./tools/context";
+import { KEEP_TEXT_ERROR } from "./tools/write-tools";
 
 const ENABLED = process.env.DG_INTEGRATION === "1";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
@@ -271,6 +272,67 @@ describe.skipIf(!ENABLED)("MCP server against the local stack", () => {
 
     expect(error).toBeNull();
     expect(data).toEqual([]);
+  });
+
+  // The update semantics rest on the SQL: the dish row is replaced wholesale,
+  // tags coalesce, steps keep their ids by body. Prove them against the real RPC.
+  it("updates a recipe, keeping what the update leaves out, and refuses a wipe", async () => {
+    const created = await callOk("save_recipe", {
+      title: `MCP stew ${RUN}`,
+      ingredients_text: "## Base\n1 onion\n2 carrots\n\n## Finish\n1 lemon",
+      method_text: METHOD,
+      servings: "4 bowls",
+      source_url: "https://example.test/stew",
+      prep_minutes: 10,
+      cook_minutes: 40,
+      total_minutes: 50,
+      tags: ["winter", `mcp-${RUN}`],
+    });
+    const id: string = created.id;
+    const tags = async () =>
+      must("tags", await assistant.from("dishes").select("tags").eq("id", id).single()).tags;
+    const stepIds = async () =>
+      must("steps", await assistant.from("dish_steps").select("id").eq("dish_id", id))
+        .map((row: { id: string }) => row.id)
+        .sort();
+    const before = await callOk("get_recipe", { id });
+    const stepsBefore = await stepIds();
+    expect(stepsBefore).toHaveLength(3);
+
+    // Only the title changes; the texts go back as get_recipe gave them.
+    const updated = await callOk("save_recipe", {
+      id,
+      title: `MCP stew renamed ${RUN}`,
+      ingredients_text: before.ingredientsText,
+      method_text: before.methodText,
+    });
+    expect(updated).toEqual({ id, url: `${APP_URL}/recipes/${id}` });
+
+    const after = await callOk("get_recipe", { id });
+    expect(after).toEqual({ ...before, title: `MCP stew renamed ${RUN}` });
+    expect(after).toMatchObject({
+      servings: "4 bowls",
+      sourceUrl: "https://example.test/stew",
+      prepMinutes: 10,
+      cookMinutes: 40,
+      totalMinutes: 50,
+    });
+    expect(await tags()).toEqual(["winter", `mcp-${RUN}`]);
+    expect(await stepIds()).toEqual(stepsBefore);
+
+    // Blank texts over a recipe that has some: refused, and nothing changes.
+    for (const wipe of [
+      { ingredients_text: "", method_text: before.methodText },
+      { ingredients_text: before.ingredientsText, method_text: "" },
+    ]) {
+      expect(await call("save_recipe", { id, title: "Wiped", ...wipe })).toEqual({
+        ok: false,
+        error: KEEP_TEXT_ERROR,
+      });
+    }
+    expect(await callOk("get_recipe", { id })).toEqual(after);
+    expect(await tags()).toEqual(["winter", `mcp-${RUN}`]);
+    expect(await stepIds()).toEqual(stepsBefore);
   });
 
   it("is turned away once the owner removes it", async () => {

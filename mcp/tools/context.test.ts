@@ -108,6 +108,7 @@ describe("buildContext", () => {
   });
 
   it("answers with the outage message when the auth server can't be reached", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const { client } = fakeSupabase({
       ...memberTables(),
       user: null,
@@ -115,6 +116,7 @@ describe("buildContext", () => {
     });
 
     const result = await buildContext(client, APP_URL);
+    stderr.mockRestore();
 
     expect(result).toEqual({
       ok: false,

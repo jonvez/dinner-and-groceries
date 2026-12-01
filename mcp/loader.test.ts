@@ -40,7 +40,8 @@ const CORE_MODULES = [
   "@/mcp/tools/read-tools",
   "@/mcp/tools/write-tools",
   // The server's modules (Task 13), which also import the MCP SDK. The two
-  // entry points run on import, so they are smoked separately.
+  // entry points run on import, so they are smoked separately, as real
+  // processes: stdio-smoke.test.ts (server.ts) and setup-eof.test.ts (setup.ts).
   "@/mcp/register-tools",
   "@/mcp/connection",
   "@/mcp/prompt",
