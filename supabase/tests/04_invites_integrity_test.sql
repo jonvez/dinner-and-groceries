@@ -4,7 +4,8 @@
 -- SECURITY DEFINER function `public.consume_invite(token)` that validates the
 -- invite (not expired, not already consumed), stamps consumed_at/consumed_by,
 -- and returns the household_id. The function is the sole sanctioned consume
--- path and is what the data layer rejects against.
+-- path and is what the data layer rejects against. It is internal (issue #304),
+-- so a client reaches it only through an RPC; these tests use `accept_invite`.
 begin;
 select plan(7);
 
@@ -12,6 +13,7 @@ create schema if not exists tests;
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'h-owner@test.local'),
+  ('88888888-8888-8888-8888-888888888888', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'latecomer@test.local'),
   ('99999999-9999-9999-9999-999999999999', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'nobody@test.local');
 
 insert into public.households (id, name, owner_id) values
@@ -50,7 +52,7 @@ insert into public.invites (id, household_id, token, created_by, expires_at) val
 -- A valid, unexpired token consumes successfully and returns the household.
 select tests.authenticate_as('99999999-9999-9999-9999-999999999999');
 select is(
-  (select public.consume_invite('valid-token')),
+  (select public.accept_invite('valid-token', 'Joiner')),
   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::uuid,
   'consume: a valid token returns its household_id'
 );
@@ -67,17 +69,22 @@ select is(
   'consume: consumed_by is stamped with the consuming user'
 );
 
+-- The rejections use a user with no household: an existing member is refused
+-- before the token is looked at, which would prove nothing about the token.
+select tests.authenticate_as('88888888-8888-8888-8888-888888888888');
+
 -- Single-use: re-consuming the same (now consumed) token is rejected.
-select tests.authenticate_as('99999999-9999-9999-9999-999999999999');
 select throws_ok(
-  $$select public.consume_invite('valid-token')$$,
-  null, null, 'single-use: an already-consumed token is rejected'
+  $$select public.accept_invite('valid-token', 'Latecomer')$$,
+  '22023', 'consume_invite: token already consumed',
+  'single-use: an already-consumed token is rejected'
 );
 
 -- Expiry: an expired token is rejected.
 select throws_ok(
-  $$select public.consume_invite('expired-token')$$,
-  null, null, 'expiry: an expired token is rejected'
+  $$select public.accept_invite('expired-token', 'Latecomer')$$,
+  '22023', 'consume_invite: token expired',
+  'expiry: an expired token is rejected'
 );
 select tests.clear_auth();
 
