@@ -31,8 +31,13 @@ const CORE_MODULES = [
   "@/app/grocery/mutations-core",
   "@/app/grocery/list-core",
   "@/app/recipes/[id]/detail-core",
+  "@/app/grocery/sections-core",
   "@/lib/analytics/events",
+  "@/lib/week/boundary",
+  "@/lib/week/labels",
   "@/lib/week/open-week",
+  // The tools themselves, which also import zod from mcp/node_modules.
+  "@/mcp/tools/read-tools",
 ];
 
 /** Runs an inline script in plain Node with the loader registered. */

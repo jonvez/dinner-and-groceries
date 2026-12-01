@@ -47,10 +47,12 @@ function keychainUnavailable() {
   return new KeychainError("Keychain unavailable");
 }
 
+/** The outage copy, also used by the tools when `getUser()` can't reach auth. */
+export const SERVICE_UNAVAILABLE_MESSAGE =
+  "Can't reach Dinner & Groceries right now; try again shortly";
+
 function serviceUnavailable() {
-  return new ServiceUnavailableError(
-    "Can't reach Dinner & Groceries right now; try again shortly",
-  );
+  return new ServiceUnavailableError(SERVICE_UNAVAILABLE_MESSAGE);
 }
 
 /**
@@ -148,7 +150,7 @@ function memoryStorage(): SupportedStorage {
  * session or refresh token, a deleted user, a bad password. Anything else
  * (no network, a 5xx, a 429, a reply it couldn't read) is an outage.
  */
-function isRejection(error: unknown) {
+export function isRejection(error: unknown) {
   return (
     isAuthSessionMissingError(error) ||
     (isAuthApiError(error) && [400, 401, 403].includes(error.status))
