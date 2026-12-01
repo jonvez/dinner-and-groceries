@@ -62,6 +62,11 @@ export async function generateInvite(
   input: {
     householdId: string;
     createdBy: string;
+    /**
+     * Who the invite is for (default `member`). An `assistant` invite is not a
+     * way to join as a person: the database's `accept_invite` refuses it.
+     */
+    kind?: "member" | "assistant";
     /** Injectable for tests; defaults to the CSPRNG minter. */
     mintToken?: () => string;
   },
@@ -75,6 +80,7 @@ export async function generateInvite(
       household_id: input.householdId,
       token,
       created_by: input.createdBy,
+      kind: input.kind ?? "member",
     })
     .select("token, expires_at")
     .single();
