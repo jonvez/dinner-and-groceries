@@ -79,6 +79,45 @@ smoke:
     it is the only gate that would catch a runtime dependency breaking for real.
 
 # ---------------------------------------------------------------------------
+# lockfiles: there are TWO npm trees
+# ---------------------------------------------------------------------------
+# The MCP companion server (`mcp/`, see docs/runbooks/mcp-companion.md) has its
+# own package.json and lockfile, kept out of the Next build and the image. It
+# runs on Jon's laptop with the assistant account's Keychain access, so its
+# tree is held to a stricter rule than the root one, not a looser one.
+#
+# Dependabot opens `/mcp` PRs separately (with the SDK outside the minor/patch
+# group, so each SDK bump is its own PR), and the audit gate
+# (scripts/audit-gate.mjs) already covers both trees. What this section adds is
+# the procedure for a pass that touches `mcp/`:
+#   * run the lock diff (the skill's `cli.ts`) once PER lockfile. A diff of the
+#     root lockfile alone is blind to additions in mcp/package-lock.json;
+#   * every install in `mcp/`, local verification included, is exactly
+#     `npm ci --ignore-scripts --prefix mcp`. Never `npm install`, and never
+#     without --ignore-scripts: the tree has no install scripts today, and a
+#     future version that adds one must not get to run it;
+#   * the STOPs below apply whatever the tier says, dev-only or not. Each one
+#     goes through the `third-party-security-review` skill and an update to the
+#     `@modelcontextprotocol/sdk (npm)` row in ~/.claude/third-party-inventory.md
+#     (pinned version, integrity, notable transitive versions) before it lands.
+lockfiles:
+  - path: package-lock.json
+    install: npm ci
+  - path: mcp/package-lock.json
+    install: npm ci --ignore-scripts --prefix mcp
+    stop_on:
+      - any version change to @modelcontextprotocol/sdk (it is pinned exactly in mcp/package.json)
+      - any NEW package name in mcp/package-lock.json
+    # The cheap gates above already cover mcp/: `npm test` runs its unit tests
+    # and the stdio smoke of the real entry point (mcp/stdio-smoke.test.ts), and
+    # `npm run typecheck` checks `-p mcp`. The expensive one runs in CI's e2e job
+    # ("MCP integration test (local stack)"); locally it needs
+    # `npm run db:start`, then the env described at the top of
+    # mcp/integration.test.ts.
+    expensive:
+      - DG_INTEGRATION=1 npx vitest run mcp/integration.test.ts
+
+# ---------------------------------------------------------------------------
 # Notes for whoever runs the next pass
 # ---------------------------------------------------------------------------
 # * Strict branch protection means every merge puts the remaining PRs BEHIND,
