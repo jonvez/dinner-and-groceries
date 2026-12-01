@@ -39,6 +39,12 @@ const CORE_MODULES = [
   // The tools themselves, which also import zod from mcp/node_modules.
   "@/mcp/tools/read-tools",
   "@/mcp/tools/write-tools",
+  // The server's modules (Task 13), which also import the MCP SDK. The two
+  // entry points run on import, so they are smoked separately.
+  "@/mcp/register-tools",
+  "@/mcp/connection",
+  "@/mcp/prompt",
+  "@/mcp/setup-flow",
 ];
 
 /** Runs an inline script in plain Node with the loader registered. */

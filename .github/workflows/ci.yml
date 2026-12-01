@@ -318,6 +318,17 @@ jobs:
         if: ${{ needs.changes.outputs.docs_only != 'true' }}
         run: npx supabase db reset --local
 
+      # The MCP server against the stack just reset (#300): setup, approval, every
+      # kind of tool under RLS, and removal. The URL and anon key are the ones
+      # exported above; the test reads the e2e test-setup key that step already
+      # exports, for its one admin call. Nothing new is exported here.
+      - name: MCP integration test (local stack)
+        if: ${{ needs.changes.outputs.docs_only != 'true' }}
+        run: DG_INTEGRATION=1 npx vitest run mcp/integration.test.ts
+        env:
+          DG_SUPABASE_URL: ${{ env.NEXT_PUBLIC_SUPABASE_URL }}
+          DG_SUPABASE_ANON_KEY: ${{ env.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+
       # NEXT_PUBLIC_* come from $GITHUB_ENV above (the running stack), so the
       # client bundle is inlined pointing at the ephemeral local Supabase.
       - name: Build (standalone)
