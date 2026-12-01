@@ -9,6 +9,13 @@
  * - no setup, a refused sign-in, or any Keychain failure: run setup (never
  *   retried; setup is a person's job, and a retry could repeat a refused sign-in);
  * - an outage: the outage message, retried at most once per later tool call.
+ *
+ * If a running client's session is dropped (its refresh token was revoked, say:
+ * every server process shares the one stored session), the call that finds it
+ * gone stops that client and connects afresh, which signs in with the stored
+ * password, then tries once more. Calls that find it gone meanwhile share that
+ * one sign-in. A refused sign-in then sticks, like a refused one at startup, so
+ * the password is never tried again until a restart.
  */
 import { ServiceUnavailableError, SetupRequiredError, createAssistantClient } from "./client";
 import type { DbClient } from "./client";
@@ -17,13 +24,16 @@ import { describeError, logLine } from "./log";
 import { TOOL_FAILED } from "./register-tools";
 import { KeychainError } from "./secret-store";
 import type { SecretStore } from "./secret-store";
-import { buildContext, fail } from "./tools/context";
+import { NOT_SIGNED_IN, buildContext, fail } from "./tools/context";
 import type { ToolContext, ToolResult } from "./tools/types";
 
 export const SETUP_FIRST = "Run the setup command first: see docs/runbooks/mcp-companion.md";
 
 export const STORAGE_FAILURE_LOG =
   "Couldn't save the assistant's session to the Keychain; carrying on with the one in memory.";
+
+export const SIGNING_IN_AGAIN_LOG =
+  "The assistant's session was dropped; signing in again with the stored password.";
 
 type Failure = { message: string; retry: boolean };
 
@@ -52,9 +62,18 @@ export function createConnection(
   // `state` across the awaits below, where another call may have changed it.
   const current = (): State => state;
 
-  function start() {
-    // Run now, not on a later tick, and turn a synchronous throw into a failure.
-    const attempt = new Promise<DbClient>((resolve) => resolve(connect())).then(
+  /** Connects afresh; `replacing`'s refresh timer is stopped first. */
+  function start(replacing?: DbClient) {
+    // At startup, connect now, not on a later tick. Either way the state is
+    // `connecting` before this returns, so a concurrent call shares the attempt,
+    // and a synchronous throw becomes a failure.
+    const connected = replacing
+      ? Promise.resolve()
+          .then(() => replacing.auth.stopAutoRefresh())
+          .catch(() => {})
+          .then(connect)
+      : new Promise<DbClient>((resolve) => resolve(connect()));
+    const attempt = connected.then(
       (client): Settled => (state = { kind: "ready", client }),
       (error: unknown): Settled => {
         logLine(`Couldn't start the assistant's session: ${describeError(error)}`);
@@ -62,6 +81,25 @@ export function createConnection(
       },
     );
     state = { kind: "connecting", attempt };
+  }
+
+  /** The outcome of the attempt in flight, or the settled state. */
+  function settled(): Promise<Settled> | Settled {
+    const now = current();
+    return now.kind === "connecting" ? now.attempt : now;
+  }
+
+  /**
+   * Replaces `lost`, whose session is gone. Only the first call to find it gone
+   * starts the sign-in; others share it, or find its outcome already settled.
+   */
+  function reconnect(lost: DbClient): Promise<Settled> | Settled {
+    const now = current();
+    if (now.kind === "ready" && now.client === lost) {
+      logLine(SIGNING_IN_AGAIN_LOG);
+      start(lost);
+    }
+    return settled();
   }
 
   start();
@@ -72,11 +110,16 @@ export function createConnection(
       // A failure that was settled before this call: one fresh try, shared with
       // any call made meanwhile.
       if (before.kind === "failed" && before.failure.retry) start();
-      const now = current();
       // The outcome of the attempt awaited, whatever a later call has started since.
-      const settled = now.kind === "connecting" ? await now.attempt : now;
-      if (settled.kind === "ready") return context(settled.client, appUrl);
-      return fail(settled.failure.message);
+      const ready = await settled();
+      if (ready.kind !== "ready") return fail(ready.failure.message);
+      const result = await context(ready.client, appUrl);
+      if (result.ok || result.error !== NOT_SIGNED_IN) return result;
+
+      // The session was dropped while this client ran: sign in again, once.
+      const again = await reconnect(ready.client);
+      if (again.kind !== "ready") return fail(again.failure.message);
+      return context(again.client, appUrl);
     },
   };
 }

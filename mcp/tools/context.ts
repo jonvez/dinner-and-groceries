@@ -24,7 +24,12 @@ import type { ToolContext, ToolDef, ToolResult } from "./types";
 export const NOT_A_MEMBER =
   "This assistant isn't an approved member of a household. Ask the household owner to approve it on the Household page.";
 
-export const NOT_SIGNED_IN = "The assistant isn't signed in. Run the setup command again.";
+/**
+ * No signed-in user. The connection signs in again with the stored password
+ * before a tool answers this, so seeing it means that didn't help.
+ */
+export const NOT_SIGNED_IN =
+  "The assistant lost its session and couldn't sign in again. Restart the MCP client; if it then says the sign-in was refused, run the setup command again.";
 
 export const READ_FAILED = "Something went wrong reading from the app. Try again.";
 

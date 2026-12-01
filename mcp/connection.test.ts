@@ -6,12 +6,14 @@ import type { AssistantClientOptions, DbClient } from "./client";
 import type { McpConfig } from "./config";
 import {
   SETUP_FIRST,
+  SIGNING_IN_AGAIN_LOG,
   STORAGE_FAILURE_LOG,
   assistantConnector,
   createConnection,
 } from "./connection";
 import { TOOL_FAILED } from "./register-tools";
 import { KeychainError, MemoryStore } from "./secret-store";
+import { NOT_SIGNED_IN } from "./tools/context";
 import type { ToolContext, ToolResult } from "./tools/types";
 
 const APP_URL = "http://app.test";
@@ -81,6 +83,142 @@ describe("createConnection", () => {
     const connection = createConnection(connectWith(CLIENT), APP_URL, context);
 
     expect(await connection.getContext()).toEqual({ ok: false, error: "Not a member." });
+  });
+
+  describe("when a running server's session is dropped", () => {
+    const REFUSED = "The assistant's sign-in was refused; run setup again";
+
+    /** A client whose auto-refresh can be stopped, and whether it was. */
+    function droppableClient(id: string) {
+      const stopAutoRefresh = vi.fn(async () => {});
+      return { client: { id, auth: { stopAutoRefresh } } as unknown as DbClient, stopAutoRefresh };
+    }
+
+    /** `buildContext` as it answers once `lost`'s session is gone. */
+    function contextLosing(lost: DbClient) {
+      return vi.fn(
+        async (supabase: DbClient, appUrl: string): Promise<ToolResult<ToolContext>> =>
+          supabase === lost
+            ? { ok: false, error: NOT_SIGNED_IN }
+            : { ok: true, data: { supabase, appUrl } as unknown as ToolContext },
+      );
+    }
+
+    it("stops the old client, signs in again once, and retries the call", async () => {
+      const old = droppableClient("old");
+      const fresh = droppableClient("fresh");
+      const connect = connectWith(old.client, fresh.client);
+      const context = contextLosing(old.client);
+      const connection = createConnection(connect, APP_URL, context);
+
+      const result = await connection.getContext();
+
+      expect(result).toEqual({ ok: true, data: { supabase: fresh.client, appUrl: APP_URL } });
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(old.stopAutoRefresh).toHaveBeenCalledTimes(1);
+      expect(fresh.stopAutoRefresh).not.toHaveBeenCalled();
+      // Later calls use the new client, with no further sign-in.
+      expect((await connection.getContext()).ok).toBe(true);
+      expect(connect).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops the old client's refresh timer before signing in again", async () => {
+      const order: string[] = [];
+      const old = droppableClient("old");
+      old.stopAutoRefresh.mockImplementation(async () => {
+        order.push("stop");
+      });
+      const fresh = droppableClient("fresh");
+      let call = 0;
+      const connect = vi.fn(async () => {
+        if (call++ === 0) return old.client;
+        order.push("connect");
+        return fresh.client;
+      });
+      const connection = createConnection(connect, APP_URL, contextLosing(old.client));
+
+      await connection.getContext();
+
+      expect(order).toEqual(["stop", "connect"]);
+    });
+
+    it("turns a refused sign-in into the sticky run-setup answer, with no further attempts", async () => {
+      const old = droppableClient("old");
+      const connect = connectWith(old.client, new SetupRequiredError(REFUSED));
+      const context = contextLosing(old.client);
+      const connection = createConnection(connect, APP_URL, context);
+
+      for (let i = 0; i < 3; i++) {
+        expect(await connection.getContext()).toEqual({ ok: false, error: REFUSED });
+      }
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(context).toHaveBeenCalledTimes(1);
+    });
+
+    it("shares one sign-in between calls that find the session gone together", async () => {
+      const old = droppableClient("old");
+      const fresh = droppableClient("fresh");
+      let signIn!: (client: DbClient) => void;
+      let call = 0;
+      const connect = vi.fn(() =>
+        call++ === 0
+          ? Promise.resolve(old.client)
+          : new Promise<DbClient>((resolve) => (signIn = resolve)),
+      );
+      const context = contextLosing(old.client);
+      const connection = createConnection(connect, APP_URL, context);
+
+      // Every call finds the old client's session gone while the sign-in is open.
+      const calls = [connection.getContext(), connection.getContext(), connection.getContext()];
+      await vi.waitFor(() => expect(context).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+      signIn(fresh.client);
+
+      const results = await Promise.all(calls);
+
+      expect(results.every((result) => result.ok)).toBe(true);
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(old.stopAutoRefresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("signs in again at most once per call", async () => {
+      const old = droppableClient("old");
+      const fresh = droppableClient("fresh");
+      const connect = connectWith(old.client, fresh.client);
+      const context = vi.fn(async () => ({ ok: false as const, error: NOT_SIGNED_IN }));
+      const connection = createConnection(connect, APP_URL, context);
+
+      expect(await connection.getContext()).toEqual({ ok: false, error: NOT_SIGNED_IN });
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(context).toHaveBeenCalledTimes(2);
+    });
+
+    it("answers an outage while signing in again, and retries on a later call", async () => {
+      const old = droppableClient("old");
+      const fresh = droppableClient("fresh");
+      const connect = connectWith(old.client, unavailable(), fresh.client);
+      const connection = createConnection(connect, APP_URL, contextLosing(old.client));
+
+      expect(await connection.getContext()).toEqual({
+        ok: false,
+        error: "Can't reach Dinner & Groceries right now; try again shortly",
+      });
+      expect((await connection.getContext()).ok).toBe(true);
+      expect(connect).toHaveBeenCalledTimes(3);
+    });
+
+    it("logs that it is signing in again, with no value", async () => {
+      const old = droppableClient("old");
+      const connection = createConnection(
+        connectWith(old.client, droppableClient("fresh").client),
+        APP_URL,
+        contextLosing(old.client),
+      );
+
+      await connection.getContext();
+
+      expect(stderrText()).toContain(SIGNING_IN_AGAIN_LOG);
+    });
   });
 
   describe("when setup hasn't been run", () => {

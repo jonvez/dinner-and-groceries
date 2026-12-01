@@ -86,6 +86,14 @@ describe("buildContext", () => {
     expect(calls).toEqual([]);
   });
 
+  // Only reached once the connection has already signed in again and failed:
+  // a restart is the next step, and setup only if the restart says refused.
+  it("says to restart first, and to run setup only if the sign-in is then refused", () => {
+    expect(NOT_SIGNED_IN).toBe(
+      "The assistant lost its session and couldn't sign in again. Restart the MCP client; if it then says the sign-in was refused, run the setup command again.",
+    );
+  });
+
   it.each([
     ["a missing session", new AuthSessionMissingError()],
     ["a revoked token", new AuthApiError("raw auth text", 401, "refresh_token_not_found")],
