@@ -10,10 +10,12 @@
 --     member.
 --
 -- These are the six R1 combinations on the existing join paths; the assistant
--- request path's own checks are tested with its RPC. One rolled-back
--- transaction; fixtures inlined.
+-- request path's own checks are tested with its RPC. A final section pins the
+-- ORDER of the guards by error code and message: throws_ok rolls its statement
+-- back, so an unconsumed invite cannot show which check ran first. One
+-- rolled-back transaction; fixtures inlined.
 begin;
-select plan(19);
+select plan(23);
 
 create schema if not exists tests;
 
@@ -177,6 +179,44 @@ select tests.authenticate_as('66666666-6666-6666-6666-666666666666');
 select lives_ok(
   $$select public.create_household('Claimants', 'Claimant')$$,
   'user metadata does not mark an assistant account');
+select tests.clear_auth();
+
+-- ===========================================================================
+-- Guard order, pinned by error code and message.
+-- ===========================================================================
+-- Two assistant invites that consume_invite would also reject: one expired, one
+-- already consumed.
+insert into public.invites (household_id, token, created_by, kind, expires_at) values
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'assistant-expired', '11111111-1111-1111-1111-111111111111', 'assistant', now() - interval '1 day');
+insert into public.invites (household_id, token, created_by, kind, consumed_at, consumed_by) values
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'assistant-used', '11111111-1111-1111-1111-111111111111', 'assistant', now(), '22222222-2222-2222-2222-222222222222');
+
+-- 20-21: accept_invite checks the kind BEFORE it calls consume_invite.
+select tests.authenticate_as('33333333-3333-3333-3333-333333333333');
+select throws_ok(
+  $$select public.accept_invite('assistant-expired', 'Sneaky Human')$$,
+  '22023', 'accept_invite: invalid token',
+  'expired assistant invite: the kind check runs before consume_invite');
+select throws_ok(
+  $$select public.accept_invite('assistant-used', 'Sneaky Human')$$,
+  '22023', 'accept_invite: invalid token',
+  'consumed assistant invite: the kind check runs before consume_invite');
+select tests.clear_auth();
+
+-- An account that is marked as an assistant AND is already a member.
+insert into public.members (household_id, user_id, display_name, role) values
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '55555555-5555-5555-5555-555555555555', 'Bot', 'assistant');
+
+-- 22-23: the assistant-account guard comes before the already-member guard.
+select tests.authenticate_as('55555555-5555-5555-5555-555555555555');
+select throws_ok(
+  $$select public.accept_invite('member-token-2', 'Bot')$$,
+  '42501', 'accept_invite: not allowed for an assistant account',
+  'assistant member: accept_invite refuses the account before checking membership');
+select throws_ok(
+  $$select public.create_household('Bot House', 'Bot')$$,
+  '42501', 'create_household: not allowed for an assistant account',
+  'assistant member: create_household refuses the account before checking membership');
 select tests.clear_auth();
 
 select * from finish();
