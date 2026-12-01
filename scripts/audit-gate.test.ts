@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateAudit } from "./audit-gate.mjs";
+import { combineAudits, evaluateAudit } from "./audit-gate.mjs";
 
 // Minimal npm audit v2 shapes. A vulnerability's `via` holds advisory objects
 // for the package that actually carries the advisory, and bare strings for the
@@ -118,5 +118,50 @@ describe("evaluateAudit", () => {
     expect(() =>
       evaluateAudit(BRACES, { exceptions: [exception({ expires: "Jan 5" })] }, "2026-10-05"),
     ).toThrow(/expires/);
+  });
+});
+
+describe("combineAudits", () => {
+  // Both trees are judged against the same allowlist object, as in `main`.
+  const judge = (allowlist: { exceptions: unknown[] }, trees: Record<string, ReturnType<typeof report>>) =>
+    combineAudits(
+      Object.entries(trees).map(([tree, r]) => ({
+        tree,
+        result: evaluateAudit(r, allowlist as Parameters<typeof evaluateAudit>[1], "2026-10-05"),
+      })),
+    );
+
+  it("does not call an exception stale when only the mcp/ tree uses it", () => {
+    const r = judge({ exceptions: [exception()] }, { "": report({}), "mcp/": BRACES });
+    expect(r.ok).toBe(true);
+    expect(r.stale).toEqual([]);
+    expect(r.allowed.map((a) => [a.tree, a.id])).toEqual([["mcp/", "GHSA-vfj7-8cjw-p6xm"]]);
+  });
+
+  it("does not call an exception stale when only the root tree uses it", () => {
+    const r = judge({ exceptions: [exception()] }, { "": BRACES, "mcp/": report({}) });
+    expect(r.stale).toEqual([]);
+  });
+
+  it("reports an exception no tree used as stale, once", () => {
+    const r = judge({ exceptions: [exception()] }, { "": report({}), "mcp/": report({}) });
+    expect(r.ok).toBe(true);
+    expect(r.stale.map((e) => e.advisory)).toEqual(["GHSA-vfj7-8cjw-p6xm"]);
+  });
+
+  it("fails when any one tree blocks, and says which", () => {
+    const r = judge({ exceptions: [] }, { "": report({}), "mcp/": BRACES });
+    expect(r.ok).toBe(false);
+    expect(r.blocking.map((a) => [a.tree, a.id])).toEqual([["mcp/", "GHSA-vfj7-8cjw-p6xm"]]);
+  });
+
+  it("concatenates expired exceptions from every tree", () => {
+    const r = judge({ exceptions: [exception({ expires: "2026-10-04" })] }, { "": BRACES, "mcp/": BRACES });
+    expect(r.ok).toBe(false);
+    expect(r.expired.map((a) => a.tree)).toEqual(["", "mcp/"]);
+  });
+
+  it("throws when no tree was audited instead of passing", () => {
+    expect(() => combineAudits([])).toThrow(/no tree/);
   });
 });

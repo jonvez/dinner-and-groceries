@@ -44,6 +44,26 @@ updates:
           - minor
           - patch
 
+  # The local MCP server has its own lockfile. The SDK stays out of the group:
+  # it is pinned exactly, so each bump gets its own PR and a deliberate review.
+  - package-ecosystem: npm
+    directory: "/mcp"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: America/New_York
+    open-pull-requests-limit: 3
+    labels:
+      - dependencies
+    groups:
+      mcp-minor-patch:
+        update-types:
+          - minor
+          - patch
+        exclude-patterns:
+          - "@modelcontextprotocol/*"
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

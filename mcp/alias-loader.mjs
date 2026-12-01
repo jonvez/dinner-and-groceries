@@ -6,6 +6,9 @@
  *   - repo `.ts` files are ES modules, although the root `package.json` has no
  *     `"type"`.
  * Dependencies (anything in `node_modules`) are left to Node.
+ *
+ * Registered with `module.registerHooks`, so it is synchronous and sees
+ * `require()` as well as `import`.
  */
 import { statSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,17 +23,36 @@ function isRepoSource(url) {
   );
 }
 
+function isDependency(url) {
+  return url?.includes("/node_modules/") ?? false;
+}
+
 function isFile(url) {
   return (
     statSync(fileURLToPath(url), { throwIfNoEntry: false })?.isFile() ?? false
   );
 }
 
+function notFound(message) {
+  return Object.assign(new Error(message), { code: "ERR_MODULE_NOT_FOUND" });
+}
+
 /** The file URL a repo-local specifier points at, or null if it is not one. */
 function repoTarget(specifier, parentURL) {
+  if (isDependency(parentURL)) return null;
   if (specifier.startsWith("@/")) {
     // Built from a path, so `[id]`-style folder names are escaped correctly.
-    return pathToFileURL(fileURLToPath(ROOT_URL) + specifier.slice(2)).href;
+    const { href } = pathToFileURL(
+      fileURLToPath(ROOT_URL) + specifier.slice(2),
+    );
+    // Thrown here, not passed on: Node would read `@/..` as a package name and
+    // could still resolve it, from outside the repo.
+    if (!href.startsWith(ROOT_URL.href)) {
+      throw notFound(
+        `Cannot find module '${specifier}': \`@/\` stays inside the repo root`,
+      );
+    }
+    return href;
   }
   const isRelative =
     specifier.startsWith("./") || specifier.startsWith("../");
@@ -49,9 +71,9 @@ function withExtension(url) {
   return match ?? url;
 }
 
-export async function resolve(specifier, context, nextResolve) {
+export function resolve(specifier, context, nextResolve) {
   const target = repoTarget(specifier, context.parentURL);
-  const result = await nextResolve(
+  const result = nextResolve(
     target ? withExtension(target) : specifier,
     context,
   );
