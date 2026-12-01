@@ -33,6 +33,26 @@ describe("readConfig", () => {
     expect(config.keychainService).toBe("dinner-and-groceries-mcp");
   });
 
+  // A line break would end the `security -i` command it is quoted into.
+  it.each(["\n", "\r", "\0", "\u007f"])(
+    "refuses a DG_KEYCHAIN_SERVICE holding control character %j, naming only the variable",
+    (control) => {
+      const value = `svc${control}quit`;
+      let message = "";
+      try {
+        readConfig({ ...ENV, DG_KEYCHAIN_SERVICE: value });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).toBe(
+        "DG_KEYCHAIN_SERVICE must not contain control characters",
+      );
+      expect(message).not.toContain("svc");
+      expect(message).not.toContain("quit");
+    },
+  );
+
   it("names every missing variable", () => {
     expect(() => readConfig({})).toThrow(
       /DG_SUPABASE_URL, DG_SUPABASE_ANON_KEY, DG_APP_URL/,

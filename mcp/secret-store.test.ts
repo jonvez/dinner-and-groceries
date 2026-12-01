@@ -226,6 +226,36 @@ describe("KeychainStore.get", () => {
     ]);
   });
 
+  it("accepts base64 written without its padding", async () => {
+    const unpadded = Buffer.from("ab").toString("base64").replace(/=+$/, "");
+    const { run } = fakeRunner({ stdout: `${unpadded}\n` });
+
+    await expect(new KeychainStore(SERVICE, run).get("session")).resolves.toBe(
+      "ab",
+    );
+  });
+
+  // An item made by hand (`security add-generic-password -w <plaintext>`) would
+  // otherwise decode to garbage and surface later as a refused sign-in.
+  it.each([
+    ["plain text", "hunter2-plain-text"],
+    ["base64 with junk in it", `${ENCODED.slice(0, 8)}!!${ENCODED.slice(8)}`],
+    ["base64 cut short", ENCODED.slice(0, 5)],
+  ])("refuses an item holding %s, without quoting it", async (_, stdout) => {
+    const { run } = fakeRunner({ stdout: `${stdout}\n` });
+
+    const error = await rejection(
+      new KeychainStore(SERVICE, run).get("account-name"),
+    );
+
+    expect(error).toBeInstanceOf(KeychainError);
+    expect(error.message).toBe("Keychain item unreadable; run setup again");
+    expect(error.cause).toBeUndefined();
+    for (const hidden of [stdout, "account-name", "hunter2"]) {
+      expect(errorText(error)).not.toContain(hidden);
+    }
+  });
+
   it("returns null when there is no such item (exit 44)", async () => {
     const { run } = fakeRunner({ code: 44 });
 

@@ -73,6 +73,20 @@ function quote(word: string) {
   return `"${word.replace(/[\\"]/g, "\\$&")}"`;
 }
 
+/**
+ * The value `set` stored. `Buffer.from(…, "base64")` skips whatever isn't
+ * base64, so an item written some other way (by hand, say) would decode to
+ * garbage: it must survive a round trip back to the same text instead.
+ */
+function decode(encoded: string) {
+  const bytes = Buffer.from(encoded, "base64");
+  const unpadded = (text: string) => text.replace(/=+$/, "");
+  if (unpadded(bytes.toString("base64")) !== unpadded(encoded)) {
+    throw new KeychainError("Keychain item unreadable; run setup again");
+  }
+  return bytes.toString("utf8");
+}
+
 /** Generic-password items of one service. Values are stored base64-encoded. */
 export class KeychainStore implements SecretStore {
   readonly #service: string;
@@ -91,7 +105,7 @@ export class KeychainStore implements SecretStore {
     ]);
     if (code === ITEM_NOT_FOUND) return null;
     if (code !== 0) throw unavailable();
-    return Buffer.from(stdout.trim(), "base64").toString("utf8");
+    return decode(stdout.trim());
   }
 
   async set(account: string, value: string): Promise<void> {

@@ -13,7 +13,7 @@ type EnvSource = Record<string, string | undefined>;
 
 const DEFAULT_KEYCHAIN_SERVICE = "dinner-and-groceries-mcp";
 
-/** @throws naming every missing variable, never a value. */
+/** @throws naming every missing or malformed variable, never a value. */
 export function readConfig(env: EnvSource = process.env): McpConfig {
   const missing: string[] = [];
   const required = (name: string) => {
@@ -30,11 +30,13 @@ export function readConfig(env: EnvSource = process.env): McpConfig {
     throw new Error(`Missing required env var(s): ${missing.join(", ")}`);
   }
 
-  return {
-    supabaseUrl,
-    anonKey,
-    appUrl,
-    keychainService:
-      env.DG_KEYCHAIN_SERVICE?.trim() || DEFAULT_KEYCHAIN_SERVICE,
-  };
+  const keychainService =
+    env.DG_KEYCHAIN_SERVICE?.trim() || DEFAULT_KEYCHAIN_SERVICE;
+  // It is quoted into a `security -i` command line, where a line break would
+  // start another command. `KeychainStore` refuses it too, as a backstop.
+  if (/\p{Cc}/u.test(keychainService)) {
+    throw new Error("DG_KEYCHAIN_SERVICE must not contain control characters");
+  }
+
+  return { supabaseUrl, anonKey, appUrl, keychainService };
 }
