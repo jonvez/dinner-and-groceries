@@ -353,6 +353,30 @@ describe("save_recipe", () => {
       },
     );
 
+    it.each(["", "   \n", "## Phase"])(
+      "refuses method_text (%j) that parses to nothing over an intro-only stored method, and writes nothing",
+      async (empty) => {
+        const { client, calls } = fakeSupabase({
+          tables: {
+            ...storedTables(),
+            dish_phases: { data: [{ id: "p1", title: "", intro: ["Stir it."] }] },
+            dish_steps: { data: [] },
+          },
+          rpc: { save_recipe: { data: DISH_ID } },
+        });
+
+        const result = await run("save_recipe", client, {
+          id: DISH_ID,
+          ...text,
+          method_text: empty,
+        });
+
+        expect(result).toEqual({ ok: false, error: KEEP_TEXT_ERROR });
+        expect(callsTo(calls, "rpc:save_recipe")).toEqual([]);
+        expect(writesIn(calls)).toEqual([]);
+      },
+    );
+
     it("allows prose over a stored method that has intro text but no steps", async () => {
       // Reachable: a save of prose alone stores a phase with intro and no steps.
       const { client, calls } = fakeSupabase({

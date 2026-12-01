@@ -136,11 +136,19 @@ const saveRecipeTool = defineTool(
         // to, so judge the parse, not the blankness. These are the parsers
         // saveRecipe runs (it doesn't expose its result); if it ever parses
         // differently, this guard must follow.
-        const storedHasSteps = (stored.method?.phases ?? []).some((p) => p.steps.length > 0);
+        const storedPhases = stored.method?.phases ?? [];
+        const storedHasSteps = storedPhases.some((p) => p.steps.length > 0);
+        // Prose with no numbered steps is stored as phase intro, so a method can
+        // hold content with zero steps; wiping that intro is a wipe too.
+        const storedHasMethod = storedHasSteps || storedPhases.some((p) => p.intro.length > 0);
+        const parsedPhases = parseMethod(input.method_text);
+        const parsedSteps = countSteps(parsedPhases);
+        const parsedHasIntro = parsedPhases.some((p) => p.intro.length > 0);
         if (
           (stored.ingredientGroups.length > 0 &&
             parseIngredientSections(input.ingredients_text).length === 0) ||
-          (storedHasSteps && countSteps(parseMethod(input.method_text)) === 0)
+          (storedHasSteps && parsedSteps === 0) ||
+          (storedHasMethod && parsedSteps === 0 && !parsedHasIntro)
         ) {
           return fail(KEEP_TEXT_ERROR);
         }
