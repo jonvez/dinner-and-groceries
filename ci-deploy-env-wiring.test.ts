@@ -44,6 +44,10 @@ describe("deploy job wires NEXT_PUBLIC_* on both the build and runtime paths", (
   });
 
   it("never binds or fetches the service-role key on the deploy path", () => {
-    expect(ciYml).not.toMatch(/SERVICE_ROLE/i);
+    // `deploy` is the last job, so its block runs to the end of the file. The
+    // workflow-wide allowlist lives in `ci-migrate-job.test.ts`.
+    const start = ciYml.search(/^ {2}deploy:$/m);
+    expect(start, "ci.yml has no `deploy:` job").toBeGreaterThan(-1);
+    expect(ciYml.slice(start)).not.toMatch(/SERVICE_ROLE/i);
   });
 });

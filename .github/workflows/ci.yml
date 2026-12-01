@@ -223,10 +223,13 @@ jobs:
   #               that asserts reaction INSERT delivery AND DELETE (un-react)
   #               propagation between two members of one household (the automated
   #               guard for the #63 class). Sessions are seeded directly against
-  #               local Supabase (email/password) — NO Google OAuth, and NO
-  #               service-role key (ADR 0003 stays intact): local email
+  #               local Supabase (email/password) — NO Google OAuth: local email
   #               confirmations are disabled so signUp returns a live session, and
   #               the household is built via the app's own authenticated RPCs.
+  #               The one service-role use is marking a test account as an
+  #               assistant on this ephemeral stack (#294,
+  #               e2e/support/assistant.ts); the app itself stays RLS-only
+  #               (ADR 0003).
   #
   # Ordering matters: NEXT_PUBLIC_* are inlined into the CLIENT bundle at BUILD
   # time (this repo has been bitten by this repeatedly). So we boot Supabase and
@@ -287,7 +290,9 @@ jobs:
       # Feed the RUNNING stack's URL + anon key to every later step (build inline,
       # standalone server runtime, and the seed's signUp) via $GITHUB_ENV — the
       # single source of truth, so the build can't drift from the stack the tests
-      # run against. The service-role key is deliberately NOT exported (ADR 0003).
+      # run against. E2E_SUPABASE_SERVICE_ROLE_KEY is the EPHEMERAL local stack's
+      # key, for test setup only (e2e/support/assistant.ts); the app never reads
+      # it, and no cloud service-role key exists in CI (ADR 0003).
       - name: Export local Supabase env
         if: ${{ needs.changes.outputs.docs_only != 'true' }}
         run: |
@@ -295,6 +300,7 @@ jobs:
           {
             echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
             echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "E2E_SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
           } >> "$GITHUB_ENV"
 
       - name: Apply migrations (clean reset)

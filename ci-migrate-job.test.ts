@@ -143,7 +143,21 @@ describe("migrate job applies migrations to prod before the app deploys", () => 
       expect(bindings).not.toMatch(/SUPABASE_MIGRATION_DB_URL/);
     }
     expect(jobBlock("deploy")).not.toMatch(/SUPABASE_MIGRATION_DB_URL/);
-    expect(ciYml).not.toMatch(/SERVICE_ROLE/i);
+    expect(jobBlock("migrate")).not.toMatch(/SERVICE_ROLE/i);
+    expect(jobBlock("deploy")).not.toMatch(/SERVICE_ROLE/i);
+  });
+
+  it("allows one service-role line in the whole workflow: the e2e job's local-stack export", () => {
+    // Test setup on the ephemeral local stack is the only exception to ADR 0003
+    // (#294). An allowlist of the exact line: any other mention in any step, env
+    // block or secret binding fails here.
+    const localExport = 'echo "E2E_SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"';
+    const mentions = ciYmlExecutable
+      .split("\n")
+      .filter((line) => /SERVICE_ROLE/i.test(line))
+      .map((line) => line.trim());
+    expect(mentions).toEqual([localExport]);
+    expect(jobBlockExecutable("e2e")).toContain(localExport);
   });
 
   it("does not cancel in-progress runs on main (no run dies mid-apply)", () => {
