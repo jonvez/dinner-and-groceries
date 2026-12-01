@@ -14,6 +14,7 @@ import {
 } from "./client";
 import type { DbClient } from "./client";
 import type { McpConfig } from "./config";
+import { describeError } from "./log";
 import { KeychainError, MemoryStore } from "./secret-store";
 
 const CONFIG: McpConfig = {
@@ -77,10 +78,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function expectSetupError(error: Error, message: string) {
+/**
+ * The error a person sees: fixed copy. Its cause, the library's own error, is
+ * kept for `describeError` alone, and is never enumerable, so it can't ride
+ * along in JSON.
+ */
+function expectSetupError(error: Error, message: string, cause?: unknown) {
   expect(error).toBeInstanceOf(SetupRequiredError);
   expect(error.message).toBe(message);
-  expect(error.cause).toBeUndefined();
+  expect(error.cause).toEqual(cause);
+  expect(Object.keys(error)).not.toContain("cause");
   const shown = `${error.message}\n${error.stack}\n${JSON.stringify(error)}`;
   for (const hidden of [PASSWORD, EMAIL, RAW_AUTH_TEXT]) {
     expect(shown).not.toContain(hidden);
@@ -88,10 +95,11 @@ function expectSetupError(error: Error, message: string) {
 }
 
 /** An outage: nothing anyone can fix by running setup again. */
-function expectUnavailable(error: Error) {
+function expectUnavailable(error: Error, cause: unknown) {
   expect(error).toBeInstanceOf(ServiceUnavailableError);
   expect(error.message).toBe(UNAVAILABLE);
-  expect(error.cause).toBeUndefined();
+  expect(error.cause).toEqual(cause);
+  expect(Object.keys(error)).not.toContain("cause");
   const shown = `${error.message}\n${error.stack}\n${JSON.stringify(error)}`;
   for (const hidden of [PASSWORD, EMAIL, RAW_AUTH_TEXT]) {
     expect(shown).not.toContain(hidden);
@@ -329,19 +337,22 @@ describe("createAssistantClient", () => {
   ])(
     "says the sign-in was refused (%i), without the raw auth error",
     async (status, code) => {
-      const { auth, deps } = fakeDeps({
-        signInError: new AuthApiError(
-          `${RAW_AUTH_TEXT} for ${EMAIL} / ${PASSWORD}`,
-          status,
-          code,
-        ),
-      });
+      const signInError = new AuthApiError(
+        `${RAW_AUTH_TEXT} for ${EMAIL} / ${PASSWORD}`,
+        status,
+        code,
+      );
+      const { auth, deps } = fakeDeps({ signInError });
 
       const error = await rejection(
         createAssistantClient(CONFIG, await storeWithCredentials(), deps),
       );
 
-      expectSetupError(error, SIGN_IN_REFUSED);
+      expectSetupError(error, SIGN_IN_REFUSED, signInError);
+      // So the log can tell a bad anon key (401) from a bad password (400).
+      expect(describeError(error)).toBe(
+        `SetupRequiredError cause=(AuthApiError status=${status} code=${code})`,
+      );
       expect(auth.stopAutoRefresh).toHaveBeenCalledTimes(1);
       expect(auth.signOut).not.toHaveBeenCalled();
     },
@@ -350,50 +361,54 @@ describe("createAssistantClient", () => {
   // Only the auth server saying no means setup is needed.
   it("treats a sign-in that throws as an outage", async () => {
     const { auth, deps } = fakeDeps();
-    auth.signInWithPassword.mockRejectedValue(
-      new Error(`${RAW_AUTH_TEXT} for ${EMAIL} / ${PASSWORD}`),
-    );
+    const thrown = new Error(`${RAW_AUTH_TEXT} for ${EMAIL} / ${PASSWORD}`);
+    auth.signInWithPassword.mockRejectedValue(thrown);
 
     const error = await rejection(
       createAssistantClient(CONFIG, await storeWithCredentials(), deps),
     );
 
-    expectUnavailable(error);
+    expectUnavailable(error, thrown);
   });
 
   describe.each(OUTAGES)("when %s", (_, outage) => {
     it("keeps the stored session, with no password sign-in", async () => {
       const store = await storeWithCredentials();
-      const { auth, deps } = fakeDeps({ session: {}, userError: outage() });
+      const userError = outage();
+      const { auth, deps } = fakeDeps({ session: {}, userError });
 
       const error = await rejection(createAssistantClient(CONFIG, store, deps));
 
-      expectUnavailable(error);
+      expectUnavailable(error, userError);
+      // The log can tell a network failure, a 5xx and a 429 apart.
+      expect(describeError(error)).toBe(`ServiceUnavailableError cause=(${describeError(userError)})`);
       expect(auth.signInWithPassword).not.toHaveBeenCalled();
       expect(auth.stopAutoRefresh).toHaveBeenCalledTimes(1);
       expect(auth.signOut).not.toHaveBeenCalled();
     });
 
     it("does not sign in when the stored session can't be refreshed", async () => {
-      const { auth, deps } = fakeDeps({ sessionError: outage() });
+      const sessionError = outage();
+      const { auth, deps } = fakeDeps({ sessionError });
 
       const error = await rejection(
         createAssistantClient(CONFIG, await storeWithCredentials(), deps),
       );
 
-      expectUnavailable(error);
+      expectUnavailable(error, sessionError);
       expect(auth.getUser).not.toHaveBeenCalled();
       expect(auth.signInWithPassword).not.toHaveBeenCalled();
     });
 
     it("says so when the password sign-in fails", async () => {
-      const { auth, deps } = fakeDeps({ signInError: outage() });
+      const signInError = outage();
+      const { auth, deps } = fakeDeps({ signInError });
 
       const error = await rejection(
         createAssistantClient(CONFIG, await storeWithCredentials(), deps),
       );
 
-      expectUnavailable(error);
+      expectUnavailable(error, signInError);
       expect(auth.signInWithPassword).toHaveBeenCalledTimes(1);
       expect(auth.stopAutoRefresh).toHaveBeenCalledTimes(1);
     });
@@ -618,7 +633,10 @@ describe("createAssistantClient with the real supabase-js", () => {
       createAssistantClient(CONFIG, await storeWithCredentials(), deps),
     );
 
-    expectSetupError(error, SIGN_IN_REFUSED);
+    expectSetupError(error, SIGN_IN_REFUSED, expect.any(AuthApiError));
+    expect(describeError(error)).toBe(
+      "SetupRequiredError cause=(AuthApiError status=400 code=invalid_credentials)",
+    );
   });
 
   it("signs in again when a refresh is refused with 401", async () => {
@@ -655,7 +673,7 @@ describe("createAssistantClient with the real supabase-js", () => {
 
       const error = await rejection(createAssistantClient(CONFIG, store, deps));
 
-      expectUnavailable(error);
+      expectUnavailable(error, expect.anything());
       expect(requests).not.toContain(PASSWORD_GRANT);
       expect((await storedSession(store)).refresh_token).toBe(
         "refresh-stored",
@@ -670,7 +688,7 @@ describe("createAssistantClient with the real supabase-js", () => {
         createAssistantClient(CONFIG, await storeWithCredentials(), deps),
       );
 
-      expectUnavailable(error);
+      expectUnavailable(error, expect.anything());
       expect(requests).toEqual([PASSWORD_GRANT]);
     });
   });
@@ -687,7 +705,11 @@ describe("createAssistantClient with the real supabase-js", () => {
 
     const error = await rejection(createAssistantClient(CONFIG, store, deps));
 
-    expectUnavailable(error);
+    expectUnavailable(error, expect.any(AuthApiError));
+    // The rate limit, told apart from a network failure or a 5xx in the log.
+    expect(describeError(error)).toBe(
+      "ServiceUnavailableError cause=(AuthApiError status=429 code=over_request_rate_limit)",
+    );
     expect(requests).toEqual([REFRESH_GRANT]);
   });
 

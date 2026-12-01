@@ -51,8 +51,13 @@ function keychainUnavailable() {
 export const SERVICE_UNAVAILABLE_MESSAGE =
   "Can't reach Dinner & Groceries right now; try again shortly";
 
-function serviceUnavailable() {
-  return new ServiceUnavailableError(SERVICE_UNAVAILABLE_MESSAGE);
+/**
+ * The outage error. `cause` is the library's error: only `describeError` reads
+ * it (class, status, code), so the log can tell a network failure, a 5xx and a
+ * 429 apart. It is never shown to a person, and isn't enumerable.
+ */
+function serviceUnavailable(cause: unknown) {
+  return new ServiceUnavailableError(SERVICE_UNAVAILABLE_MESSAGE, { cause });
 }
 
 /**
@@ -181,14 +186,14 @@ async function hasGoodSession(client: DbClient) {
   const refreshError = error ?? (data.session ? null : lastRefreshError(client));
   if (refreshError) {
     if (isRejection(refreshError)) return false;
-    throw serviceUnavailable();
+    throw serviceUnavailable(refreshError);
   }
   if (!data.session) return false;
 
   const { error: userError } = await client.auth.getUser();
   if (!userError) return true;
   if (isRejection(userError)) return false;
-  throw serviceUnavailable();
+  throw serviceUnavailable(userError);
 }
 
 async function signIn(client: DbClient, store: SecretStore) {
@@ -200,7 +205,9 @@ async function signIn(client: DbClient, store: SecretStore) {
     );
   }
 
-  // The auth error is dropped on purpose: nothing raw reaches the user.
+  // The auth error is kept only as the cause, for `describeError`: nothing
+  // raw reaches the user. Its status tells a bad anon key (401) from a bad
+  // password (400).
   const error = await client.auth.signInWithPassword({ email, password }).then(
     (result) => result.error,
     (thrown: unknown) => thrown ?? new Error("sign-in threw"),
@@ -209,9 +216,10 @@ async function signIn(client: DbClient, store: SecretStore) {
   if (isRejection(error)) {
     throw new SetupRequiredError(
       "The assistant's sign-in was refused; run setup again",
+      { cause: error },
     );
   }
-  throw serviceUnavailable();
+  throw serviceUnavailable(error);
 }
 
 /**

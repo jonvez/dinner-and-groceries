@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { AuthRetryableFetchError } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ServiceUnavailableError, SetupRequiredError } from "./client";
@@ -347,6 +348,25 @@ describe("createConnection", () => {
 
     expect(stderrText()).toContain("ServiceUnavailableError");
   });
+
+  it("logs the cause's class and status, never its text or URL", async () => {
+    const cause = new AuthRetryableFetchError(
+      "fetch failed: https://x.supabase.co/auth/v1/token?grant_type=password&refresh_token=rt-SECRET",
+      503,
+    );
+    const outage = new ServiceUnavailableError(
+      "Can't reach Dinner & Groceries right now; try again shortly",
+      { cause },
+    );
+    const connection = createConnection(connectWith(outage), APP_URL, contextSpy());
+    await connection.getContext();
+
+    expect(stderrText()).toContain(
+      "Couldn't start the assistant's session: ServiceUnavailableError cause=(AuthRetryableFetchError status=503)",
+    );
+    expect(stderrText()).not.toContain("rt-SECRET");
+    expect(stderrText()).not.toContain("grant_type");
+  });
 });
 
 describe("assistantConnector", () => {
@@ -365,6 +385,13 @@ describe("assistantConnector", () => {
 
     expect(client).toBe(CLIENT);
     expect(create).toHaveBeenCalledWith(CONFIG, store, expect.any(Object));
+  });
+
+  // It fires on a failed read as well as a failed save.
+  it("has copy that covers any Keychain failure, not only a save", () => {
+    expect(STORAGE_FAILURE_LOG).toBe(
+      "Couldn't use the Keychain for the assistant's session; carrying on with the one in memory.",
+    );
   });
 
   it("logs a later Keychain failure as a fixed line, with no value", async () => {

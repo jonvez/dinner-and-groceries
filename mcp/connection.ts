@@ -29,8 +29,9 @@ import type { ToolContext, ToolResult } from "./tools/types";
 
 export const SETUP_FIRST = "Run the setup command first: see docs/runbooks/mcp-companion.md";
 
+/** Told of a failed Keychain read or save, after startup. */
 export const STORAGE_FAILURE_LOG =
-  "Couldn't save the assistant's session to the Keychain; carrying on with the one in memory.";
+  "Couldn't use the Keychain for the assistant's session; carrying on with the one in memory.";
 
 export const SIGNING_IN_AGAIN_LOG =
   "The assistant's session was dropped; signing in again with the stored password.";

@@ -122,6 +122,23 @@ describe("buildContext", () => {
     });
   });
 
+  it("logs a mid-run outage by class and status, never its text", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const { client } = fakeSupabase({
+      ...memberTables(),
+      user: null,
+      userError: new AuthRetryableFetchError("raw auth text ?apikey=SECRET", 502),
+    });
+
+    await buildContext(client, APP_URL);
+
+    const logged = stderr.mock.calls.map((call) => String(call[0])).join("");
+    stderr.mockRestore();
+    expect(logged).toBe(
+      "[dinner-and-groceries-mcp] Couldn't verify the assistant's session: AuthRetryableFetchError status=502\n",
+    );
+  });
+
   it("answers READ_FAILED, not NOT_A_MEMBER, when a membership read errors", async () => {
     const { client } = fakeSupabase({
       rpc: { current_household_id: { error: RAW_ERROR } },

@@ -166,6 +166,13 @@ The server's logs go to **stderr** (the client's MCP log), never stdout, which c
 protocol. On start it logs `Starting: Supabase at <origin>, Keychain service "<name>"`. If tools
 can't reach the app, check that line first for a wrong `DG_SUPABASE_URL`.
 
+A failure is logged by class, HTTP status and error code only, with the cause in brackets, for
+example `Couldn't start the assistant's session: ServiceUnavailableError cause=(AuthApiError
+status=429 code=over_request_rate_limit)`. A `status=0` or `TypeError` cause is the network or a
+wrong URL, a 5xx is Supabase, and a 429 is a rate limit. **A sign-in refused with
+`status=401` right after you changed `DG_SUPABASE_ANON_KEY` means the key is wrong, not the
+password: fix the key and restart; don't rerun setup.** A refused password is `status=400`.
+
 ### What the tool messages mean
 
 | Message | Meaning | What to do |

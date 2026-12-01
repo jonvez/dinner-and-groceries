@@ -18,6 +18,8 @@ import {
 } from "../client";
 import type { DbClient } from "../client";
 
+import { describeError, logLine } from "../log";
+
 import { checkReads } from "./checked-client";
 import type { ToolContext, ToolDef, ToolResult } from "./types";
 
@@ -70,7 +72,10 @@ export async function buildContext(
 ): Promise<ToolResult<ToolContext>> {
   try {
     const { data, error } = await supabase.auth.getUser();
-    if (error && !isRejection(error)) return fail(SERVICE_UNAVAILABLE_MESSAGE);
+    if (error && !isRejection(error)) {
+      logLine(`Couldn't verify the assistant's session: ${describeError(error)}`);
+      return fail(SERVICE_UNAVAILABLE_MESSAGE);
+    }
     if (!data.user) return fail(NOT_SIGNED_IN);
 
     const reads = checkReads(supabase);
