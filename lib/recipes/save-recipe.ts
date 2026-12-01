@@ -81,6 +81,27 @@ export function parseIngredientSections(text: string): { line: string; section: 
 }
 
 /**
+ * The inverse of `parseIngredientSections`: grouped lines back to editable text.
+ * The syntax has no way to return to "no section", so an ungrouped group that
+ * follows a sectioned one is written under "## Other".
+ */
+export function serializeIngredients(
+  groups: readonly { section: string | null; lines: readonly string[] }[],
+): string {
+  const out: string[] = [];
+  let sectioned = false;
+  for (const group of groups) {
+    const header = group.section || (sectioned ? "Other" : null);
+    if (header !== null) {
+      out.push(`## ${header}`);
+      sectioned = true;
+    }
+    out.push(...group.lines);
+  }
+  return out.join("\n");
+}
+
+/**
  * One ingredient row per line. `name` is the parser's display name, falling
  * back to the verbatim line when parsing yields nothing (e.g. a bare quantity
  * like "2"): the `name` column is NOT NULL + non-empty, so a fallback is
