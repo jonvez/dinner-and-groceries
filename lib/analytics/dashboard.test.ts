@@ -396,11 +396,11 @@ describe("loadDashboardSummary", () => {
     expect(DASHBOARD_EVENT_TYPES).not.toContain("screen_view");
   });
 
-  it("joins members for DISPLAY NAMES only — no roles, no emails, no user ids", async () => {
+  it("joins members for display names, plus role to leave assistants out — no emails, no user ids", async () => {
     const { supabase, selects } = makeClient({});
     await loadDashboardSummary(supabase, { now: NOW });
     const members = selects.find((s) => s.table === "members")!;
-    expect(members.columns).toBe("id, display_name");
+    expect(members.columns).toBe("id, display_name, role");
   });
 
   it("reads no table other than events and members", async () => {
@@ -514,5 +514,79 @@ describe("loadDashboardSummary — a failed read is distinguishable from an empt
   it("is false by default for the pure summarizer — only a READ can fail", () => {
     expect(summarizeDashboard([], MEMBERS, { now: NOW }).readFailed).toBe(false);
     expect(summarizeDashboard([], MEMBERS, { now: NOW, readFailed: true }).readFailed).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The dashboard measures FAMILY adoption, so an assistant member (MCP companion
+// spec, R4) is left out of both the roster and the events. Dropping the roster
+// row alone is not enough: an off-roster member_id still counts in the totals.
+// ---------------------------------------------------------------------------
+
+describe("loadDashboardSummary — assistant members are left out (R4)", () => {
+  const rosterRows = [
+    { id: "m-jon", display_name: "Jon", role: "owner" },
+    { id: "m-jojo", display_name: "Jojo", role: "member" },
+    { id: "a1", display_name: "Claude", role: "assistant" },
+  ];
+
+  const row = (event_type: DashboardEvent["eventType"], member_id: string | null) => ({
+    event_type,
+    member_id,
+    created_at: ago(0, 1),
+  });
+
+  const familyEvents = [
+    row("session_start", "m-jon"),
+    row("proposal_created", "m-jojo"),
+    row("comment_added", "m-jon"),
+    row("trip_completed", "m-jon"),
+    row("grocery_list_built", "m-jojo"),
+    // Unattributed usage is still real usage: it must survive the filter.
+    row("sign_in", null),
+  ];
+
+  function load(events: unknown[]) {
+    const { supabase } = makeClient({
+      members: { data: rosterRows, error: null },
+      events: { data: events, error: null },
+    });
+    return loadDashboardSummary(supabase, { now: NOW });
+  }
+
+  it("lists only the family in participation and adoption", async () => {
+    const summary = await load(familyEvents);
+    expect(summary.participation.byMember.map((m) => m.memberId)).toEqual(["m-jojo", "m-jon"]);
+    expect(summary.adoption.byMember.map((m) => m.memberId)).toEqual(["m-jojo", "m-jon"]);
+  });
+
+  it("keeps unattributed events, which belong to no assistant on the roster", async () => {
+    const { adoption } = await load(familyEvents);
+    expect(adoption.unattributedUsageEvents).toBe(1);
+    expect(adoption.usageEvents).toBe(2);
+  });
+
+  it("does not count an assistant's proposals in the participation total", async () => {
+    const summary = await load([
+      ...familyEvents,
+      row("proposal_created", "a1"),
+      row("proposal_created", "a1"),
+    ]);
+    expect(summary.participation.byMember.map((m) => m.memberId)).not.toContain("a1");
+    expect(summary.participation.total).toBe(2);
+    expect(summary).toEqual(await load(familyEvents));
+  });
+
+  it("drops every event type an assistant emits, from every panel", async () => {
+    const assistantEvents = DASHBOARD_EVENT_TYPES.map((type) => row(type, "a1"));
+    const summary = await load([...familyEvents, ...assistantEvents]);
+    expect(summary).toEqual(await load(familyEvents));
+  });
+
+  it("shows no activity when only an assistant has done anything", async () => {
+    const summary = await load(DASHBOARD_EVENT_TYPES.map((type) => row(type, "a1")));
+    expect(summary.adoption.hasActivity).toBe(false);
+    expect(summary.participation.hasActivity).toBe(false);
+    expect(summary.trips.hasActivity).toBe(false);
   });
 });
