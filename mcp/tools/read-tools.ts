@@ -27,7 +27,7 @@ import { DAY_SHORT_NAMES, MEAL_TYPES } from "@/lib/week/labels";
 import { loadWeekSettings } from "@/lib/week/open-week";
 
 import { checkReads } from "./checked-client";
-import { NOT_FOUND_RECIPE, READ_FAILED, defineTool, fail } from "./context";
+import { BAD_DATE, NOT_FOUND_RECIPE, READ_FAILED, defineTool, fail } from "./context";
 import type { ToolDef } from "./types";
 
 /**
@@ -137,8 +137,6 @@ function boardProposals(board: WeekBoard) {
     };
   });
 }
-
-const BAD_DATE = "week_start must be a real date, written YYYY-MM-DD.";
 
 const getWeek = defineTool({
   name: "get_week",

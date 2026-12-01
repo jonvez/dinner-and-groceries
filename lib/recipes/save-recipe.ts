@@ -58,7 +58,9 @@ export type IngredientPayload = {
 export type StepPayload = { id: string | null; body: string; notes: string[] };
 export type PhasePayload = { title: string; intro: string[]; steps: StepPayload[] };
 
-const SAVE_FAILED = "We couldn't save that recipe. Please try again.";
+export const SAVE_FAILED = "We couldn't save that recipe. Please try again.";
+/** The answer when an update's dish is gone (P0002): a bad id, or another household's. */
+export const RECIPE_NOT_FOUND = "That recipe no longer exists.";
 
 /**
  * Non-blank lines in order, each tagged with the section opened by the most
@@ -210,7 +212,7 @@ export async function saveRecipe(
 
   const { data: dishId, error } = await supabase.rpc("save_recipe", { p_recipe: recipe });
   if (error || !dishId) {
-    if (error?.code === "P0002") return { ok: false, error: "That recipe no longer exists." };
+    if (error?.code === "P0002") return { ok: false, error: RECIPE_NOT_FOUND };
     return { ok: false, error: SAVE_FAILED };
   }
   return { ok: true, dishId };

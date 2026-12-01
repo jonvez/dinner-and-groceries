@@ -38,6 +38,7 @@ const CORE_MODULES = [
   "@/lib/week/open-week",
   // The tools themselves, which also import zod from mcp/node_modules.
   "@/mcp/tools/read-tools",
+  "@/mcp/tools/write-tools",
 ];
 
 /** Runs an inline script in plain Node with the loader registered. */

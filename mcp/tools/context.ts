@@ -28,18 +28,23 @@ export const NOT_SIGNED_IN = "The assistant isn't signed in. Run the setup comma
 
 export const READ_FAILED = "Something went wrong reading from the app. Try again.";
 
+export const WRITE_FAILED = "Something went wrong saving to the app. Try again.";
+
 export const NOT_FOUND_RECIPE = "No recipe with that id in this household.";
+
+export const BAD_DATE = "week_start must be a real date, written YYYY-MM-DD.";
 
 /**
  * The message for an error a tool can't otherwise explain. The two errors
  * whose messages are written for people (and carry no values) keep them;
- * everything else gets the generic message.
+ * everything else gets the generic message: `READ_FAILED`, or the write
+ * tools' `WRITE_FAILED`.
  */
-export function toolErrorMessage(error: unknown): string {
+export function toolErrorMessage(error: unknown, fallback: string = READ_FAILED): string {
   if (error instanceof SetupRequiredError || error instanceof ServiceUnavailableError) {
     return error.message;
   }
-  return READ_FAILED;
+  return fallback;
 }
 
 export function fail(error: string): { ok: false; error: string } {
@@ -86,16 +91,20 @@ export async function buildContext(
 
 /**
  * Types a tool for a `ToolDef[]` list, and makes its handler total: a throw
- * becomes `toolErrorMessage(error)`, never the error's own text.
+ * becomes `toolErrorMessage(error, fallback)`, never the error's own text.
+ * Write tools pass `WRITE_FAILED`.
  */
-export function defineTool<S extends ToolDef["inputSchema"]>(def: ToolDef<S>): ToolDef {
+export function defineTool<S extends ToolDef["inputSchema"]>(
+  def: ToolDef<S>,
+  fallback: string = READ_FAILED,
+): ToolDef {
   const guarded: ToolDef<S> = {
     ...def,
     handler: async (ctx, input) => {
       try {
         return await def.handler(ctx, input);
       } catch (error) {
-        return fail(toolErrorMessage(error));
+        return fail(toolErrorMessage(error, fallback));
       }
     },
   };

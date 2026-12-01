@@ -9,6 +9,7 @@ import {
   NOT_A_MEMBER,
   NOT_SIGNED_IN,
   READ_FAILED,
+  WRITE_FAILED,
   buildContext,
   defineTool,
   toolErrorMessage,
@@ -174,6 +175,15 @@ describe("toolErrorMessage", () => {
   ])("maps %s to the generic message", (_, error) => {
     expect(toolErrorMessage(error)).toBe(READ_FAILED);
   });
+
+  it("uses the fallback it is given for anything else", () => {
+    expect(toolErrorMessage(new Error(RAW_ERROR.message), WRITE_FAILED)).toBe(WRITE_FAILED);
+    expect(toolErrorMessage(new SetupRequiredError("Run setup"), WRITE_FAILED)).toBe("Run setup");
+  });
+
+  it("has write copy that says saving, not reading", () => {
+    expect(WRITE_FAILED).toBe("Something went wrong saving to the app. Try again.");
+  });
 });
 
 describe("defineTool", () => {
@@ -196,6 +206,31 @@ describe("defineTool", () => {
     const result = await tool.handler(ctx, { n: 1 });
 
     expect(result).toEqual({ ok: false, error: READ_FAILED });
+    expectNoRawText(result);
+  });
+
+  it("turns a write tool's throw into the write message", async () => {
+    const tool = defineTool(
+      {
+        name: "boom",
+        description: "Throws.",
+        inputSchema: {},
+        handler: async () => {
+          throw new Error(RAW_ERROR.message);
+        },
+      },
+      WRITE_FAILED,
+    );
+    const { client } = fakeSupabase();
+    const ctx = {
+      supabase: client,
+      actor: { householdId: "h1", memberId: "m1", weekStartDay: 1 },
+      appUrl: APP_URL,
+    };
+
+    const result = await tool.handler(ctx, {});
+
+    expect(result).toEqual({ ok: false, error: WRITE_FAILED });
     expectNoRawText(result);
   });
 });
