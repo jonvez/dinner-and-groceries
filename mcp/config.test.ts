@@ -73,6 +73,31 @@ describe("readConfig", () => {
     expect(message).not.toContain(ENV.DG_SUPABASE_ANON_KEY);
   });
 
+  // Tool results build `${appUrl}/recipes/<id>`: a trailing slash would double it.
+  it.each([
+    ["https://app.example.test/", "https://app.example.test"],
+    ["https://app.example.test//", "https://app.example.test"],
+    ["  https://app.example.test/base/  ", "https://app.example.test/base"],
+    ["http://localhost:3000", "http://localhost:3000"],
+  ])("normalizes DG_APP_URL %j to %j", (appUrl, expected) => {
+    expect(readConfig({ ...ENV, DG_APP_URL: appUrl }).appUrl).toBe(expected);
+  });
+
+  it.each(["app.example.test", "not a url", "ftp://app.example.test", "javascript:alert(1)"])(
+    "refuses DG_APP_URL %j, naming only the variable",
+    (appUrl) => {
+      let message = "";
+      try {
+        readConfig({ ...ENV, DG_APP_URL: appUrl });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).toBe("DG_APP_URL must be an http or https URL");
+      expect(message).not.toContain(appUrl);
+    },
+  );
+
   it("reads process.env by default", () => {
     for (const [name, value] of Object.entries(ENV)) vi.stubEnv(name, value);
 

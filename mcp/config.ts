@@ -24,11 +24,19 @@ export function readConfig(env: EnvSource = process.env): McpConfig {
 
   const supabaseUrl = required("DG_SUPABASE_URL");
   const anonKey = required("DG_SUPABASE_ANON_KEY");
-  const appUrl = required("DG_APP_URL");
+  const rawAppUrl = required("DG_APP_URL");
 
   if (missing.length > 0) {
     throw new Error(`Missing required env var(s): ${missing.join(", ")}`);
   }
+
+  // Tool results link to `${appUrl}/recipes/<id>`, so it must be a web URL
+  // with no trailing slash.
+  const parsed = URL.canParse(rawAppUrl) ? new URL(rawAppUrl) : null;
+  if (parsed?.protocol !== "http:" && parsed?.protocol !== "https:") {
+    throw new Error("DG_APP_URL must be an http or https URL");
+  }
+  const appUrl = rawAppUrl.replace(/\/+$/, "");
 
   const keychainService =
     env.DG_KEYCHAIN_SERVICE?.trim() || DEFAULT_KEYCHAIN_SERVICE;
