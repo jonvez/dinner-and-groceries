@@ -8,7 +8,7 @@ CI/deploy posture. Workflow: [`.github/workflows/ci.yml`](../.github/workflows/c
 | Trigger | Job | What it does |
 |---------|-----|--------------|
 | Every PR (+ push to `main`) | `verify` | `npm run lint`, `npm run typecheck`, `npm test` (Vitest). Any failure exits non-zero and **blocks merge**. |
-| Every PR (+ push to `main`) | `e2e` | Boot ephemeral local Supabase → export its URL/anon key → `npm run build` (standalone, bundle inlined against the local stack) → install Chromium → `npm run test:e2e` (Playwright: signed-out smoke **plus** the authenticated loop — board render, propose/react/comment, and a two-context live Realtime guard). |
+| Every PR (+ push to `main`) | `e2e` | Boot ephemeral local Supabase → export its URL/anon key, and the local stack's service-role key as `E2E_SUPABASE_SERVICE_ROLE_KEY` (test setup only) → `npm run build` (standalone, bundle inlined against the local stack) → install Chromium → `npm run test:e2e` (Playwright: signed-out smoke **plus** the authenticated loop — board render, propose/react/comment, and a two-context live Realtime guard). |
 | Merge to `main` only | `migrate` | Applies `supabase/migrations/` to the cloud Supabase **prod** database (`supabase db push`), then asserts prod's history matches the repo. Runs **before** `deploy`. Guarded; no-op only while GCP wiring vars are unset. See [`migrate` — prod migrations](#migrate--prod-migrations-adr-0015). |
 | Merge to `main` only | `deploy` | Docker build → Artifact Registry → Cloud Run (WIF auth). `needs: migrate`, so a failed apply skips the deploy. Guarded; no-op only while GCP wiring vars are unset. |
 
@@ -40,6 +40,8 @@ npm run typecheck
 npm test          # Vitest unit tests
 npm run db:start  # local Supabase (required for the authed E2E tier)
 npm run build     # produces the standalone server (inlines NEXT_PUBLIC_* — see below)
+# test setup for household.spec.ts only, and only ever the LOCAL stack's key
+export E2E_SUPABASE_SERVICE_ROLE_KEY=$(npx supabase status -o env | sed -n 's/^SERVICE_ROLE_KEY=//p' | tr -d '"')
 npm run test:e2e  # Playwright smoke + authed loop (boots the standalone server itself)
 ```
 
@@ -50,8 +52,10 @@ the Playwright `setup` project seeds two email/password users into one household
 and persists each session as a `storageState`, so the authed tests start
 signed-in with no Google OAuth. Build with the local Supabase env inlined, e.g.
 `NEXT_PUBLIC_SUPABASE_URL=$(…) NEXT_PUBLIC_SUPABASE_ANON_KEY=$(…) npm run build`
-(the values print from `npm run db:status`). The signed-out **smoke** tier needs
-no backend.
+(the values print from `npm run db:status`). `household.spec.ts` also needs
+`E2E_SUPABASE_SERVICE_ROLE_KEY` (the `export` line above) and fails without it;
+see [Ephemeral Supabase for E2E](#ephemeral-supabase-for-e2e-24--56). The
+signed-out **smoke** tier needs no backend.
 
 ## Node version
 
@@ -88,8 +92,8 @@ Secrets are **never** committed. Two sources:
   **Both are required.** Build-args only ⇒ the SSR middleware throws
   `Missing required Supabase env var(s)` and every request 500s. Runtime-only ⇒ the
   browser sign-in client has no config and throws. The workflow references secret
-  *names*, never values, and the values never appear in logs. The **service-role**
-  key is never fetched, built in, or bound anywhere.
+  *names*, never values, and the values never appear in logs. The **cloud**
+  service-role key is never fetched, built in, or bound anywhere.
 
 ### `NEXT_PUBLIC_*` flow (Secret Manager → build-arg *and* runtime binding)
 
@@ -239,7 +243,8 @@ the **client bundle at build time** (this repo has been bitten by that repeatedl
    never touch Google).
 2. Export the running stack's `API_URL`/`ANON_KEY` (from `supabase status -o env`)
    into `$GITHUB_ENV` as `NEXT_PUBLIC_SUPABASE_URL`/`_ANON_KEY` — the single source
-   of truth for build, the standalone server, and the seed.
+   of truth for build, the standalone server, and the seed — and the local stack's
+   `SERVICE_ROLE_KEY` as `E2E_SUPABASE_SERVICE_ROLE_KEY` (test setup only).
 3. `supabase db reset --local` (clean, migrated schema).
 4. `npm run build` — the client bundle is inlined pointing at the local stack.
 5. A guard step greps `.next/static/chunks` to **prove** the local URL was inlined
@@ -249,7 +254,23 @@ the **client bundle at build time** (this repo has been bitten by that repeatedl
    session as a `storageState`, and the authed + Realtime specs run.
 7. `supabase stop --no-backup` (always).
 
-**Security (ADR 0003 intact):** there is **no service-role key** anywhere in this
-job. Local Supabase disables email confirmations, so `auth.signUp` returns a live
-session immediately; the household is built entirely as the signed-in users under
-RLS. The seed logic lives in `e2e/support/seed.ts`.
+**Security (ADR 0003 intact):** the app path holds **no service-role key**. The
+one service-role use is test setup on this ephemeral stack:
+
+- `e2e/authed/household.spec.ts` reads the local stack's key from
+  `E2E_SUPABASE_SERVICE_ROLE_KEY` and passes it to `e2e/support/assistant.ts`,
+  which uses it for one call, marking a test account as an assistant via
+  `auth.admin.updateUserById`. The helper refuses any non-local URL.
+- The app never reads the variable, and `playwright.config.ts` starts the app
+  server with it removed (`env -u`, guarded by `playwright-webserver-env.test.ts`),
+  in CI and locally. A server you started yourself and Playwright reuses keeps
+  whatever environment you gave it.
+- The export goes through `$GITHUB_ENV`, so the other later steps in the job,
+  including `npm run build`, do see the variable.
+- A config test (`ci-migrate-job.test.ts`) allows exactly one line in `ci.yml`,
+  comments included, to match `SERVICE_ROLE`, `SECRET_KEY` or `sb_secret_`: that
+  export.
+
+The seed itself (`e2e/support/seed.ts`) still runs entirely under RLS. Local
+Supabase disables email confirmations, so `auth.signUp` returns a live session
+immediately and the household is built as the signed-in users.

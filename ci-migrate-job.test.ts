@@ -28,6 +28,12 @@ const repoRoot = dirname(fileURLToPath(import.meta.url));
 const ciYml = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
 
 /**
+ * Every name an RLS-bypassing Supabase API key goes by: `supabase status -o env`
+ * emits both `SERVICE_ROLE_KEY` and `SECRET_KEY` (an `sb_secret_…` value).
+ */
+const RLS_BYPASS_KEY = /SERVICE_ROLE|SECRET_KEY|sb_secret_/i;
+
+/**
  * `ci.yml` with whole-line comments removed — YAML comments and, inside `run: |`
  * blocks, shell comments both start with `#`. Banned-flag assertions run against
  * this so a comment may *explain* why a flag is absent while still proving no
@@ -143,21 +149,22 @@ describe("migrate job applies migrations to prod before the app deploys", () => 
       expect(bindings).not.toMatch(/SUPABASE_MIGRATION_DB_URL/);
     }
     expect(jobBlock("deploy")).not.toMatch(/SUPABASE_MIGRATION_DB_URL/);
-    expect(jobBlock("migrate")).not.toMatch(/SERVICE_ROLE/i);
-    expect(jobBlock("deploy")).not.toMatch(/SERVICE_ROLE/i);
+    expect(jobBlock("migrate")).not.toMatch(RLS_BYPASS_KEY);
+    expect(jobBlock("deploy")).not.toMatch(RLS_BYPASS_KEY);
   });
 
   it("allows one service-role line in the whole workflow: the e2e job's local-stack export", () => {
     // Test setup on the ephemeral local stack is the only exception to ADR 0003
-    // (#294). An allowlist of the exact line: any other mention in any step, env
-    // block or secret binding fails here.
+    // (#294). An allowlist of the exact line: any other mention fails here, in
+    // any step, env block, secret binding or comment. This reads the RAW file:
+    // a `#` line is still live data inside a heredoc or non-shell block scalar.
     const localExport = 'echo "E2E_SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"';
-    const mentions = ciYmlExecutable
+    const mentions = ciYml
       .split("\n")
-      .filter((line) => /SERVICE_ROLE/i.test(line))
+      .filter((line) => RLS_BYPASS_KEY.test(line))
       .map((line) => line.trim());
     expect(mentions).toEqual([localExport]);
-    expect(jobBlockExecutable("e2e")).toContain(localExport);
+    expect(jobBlock("e2e")).toContain(localExport);
   });
 
   it("does not cancel in-progress runs on main (no run dies mid-apply)", () => {

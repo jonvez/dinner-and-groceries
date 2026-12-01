@@ -48,6 +48,7 @@ describe("deploy job wires NEXT_PUBLIC_* on both the build and runtime paths", (
     // workflow-wide allowlist lives in `ci-migrate-job.test.ts`.
     const start = ciYml.search(/^ {2}deploy:$/m);
     expect(start, "ci.yml has no `deploy:` job").toBeGreaterThan(-1);
-    expect(ciYml.slice(start)).not.toMatch(/SERVICE_ROLE/i);
+    // `SECRET_KEY` / `sb_secret_` are the same RLS-bypassing power by another name.
+    expect(ciYml.slice(start)).not.toMatch(/SERVICE_ROLE|SECRET_KEY|sb_secret_/i);
   });
 });

@@ -290,9 +290,9 @@ jobs:
       # Feed the RUNNING stack's URL + anon key to every later step (build inline,
       # standalone server runtime, and the seed's signUp) via $GITHUB_ENV — the
       # single source of truth, so the build can't drift from the stack the tests
-      # run against. E2E_SUPABASE_SERVICE_ROLE_KEY is the EPHEMERAL local stack's
-      # key, for test setup only (e2e/support/assistant.ts); the app never reads
-      # it, and no cloud service-role key exists in CI (ADR 0003).
+      # run against. The e2e service-role key exported below is the EPHEMERAL local
+      # stack's, for test setup only (e2e/support/assistant.ts); the app never
+      # reads it, and no cloud service-role key exists in CI (ADR 0003).
       - name: Export local Supabase env
         if: ${{ needs.changes.outputs.docs_only != 'true' }}
         run: |
