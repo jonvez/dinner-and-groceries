@@ -53,6 +53,13 @@ export default async function Home() {
           Plan this week
         </Link>
 
+        <Link
+          href="/household"
+          className="text-muted-foreground text-sm underline underline-offset-4"
+        >
+          Household members
+        </Link>
+
         {isOwner ? (
           <>
             <InvitePanel />

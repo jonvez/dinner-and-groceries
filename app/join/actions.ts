@@ -90,6 +90,28 @@ export async function generateInviteAction(
   void prevState;
   void formData;
 
+  return mintInviteLink("member");
+}
+
+/**
+ * Owner-only: as `generateInviteAction`, but the invite is for an assistant
+ * account's setup command — a person cannot join with it, and redeeming it only
+ * files a request the owner has to approve.
+ */
+export async function generateAssistantInviteAction(
+  prevState: InviteState,
+  formData: FormData,
+): Promise<InviteState> {
+  void prevState;
+  void formData;
+
+  return mintInviteLink("assistant");
+}
+
+/** Not exported: an export here would be a callable Server Action. */
+async function mintInviteLink(
+  kind: "member" | "assistant",
+): Promise<InviteState> {
   const { headers } = await import("next/headers");
 
   const supabase = await createServerComponentClient();
@@ -107,6 +129,7 @@ export async function generateInviteAction(
   const result = await generateInvite(supabase, {
     householdId,
     createdBy: user.id,
+    kind,
   });
   if (!result.ok) return { error: result.error };
 
