@@ -2,12 +2,12 @@
 
 For the household owner. It covers creating the assistant account, installing and setting up the
 local stdio MCP server, registering it with Claude Code and Claude desktop, revoking it, and
-closing email sign-up on prod.
+and the prod auth decision.
 
 Design: `docs/superpowers/specs/2026-11-11-mcp-companion-design.md`.
 
-Do the steps in order. §7 has checks to run **before** §2 and a sign-up change to make **before**
-§2 too.
+Do the steps in order. §7 has read-only checks to run **before** §2, and an owner decision about
+email sign-up on prod (the recommendation is to change nothing).
 
 ## 1. What it is, and the trust model
 
@@ -24,7 +24,7 @@ the accepted residual risk:
 
 > Accepted residual risk (for the security review): otherwise an approved assistant has exactly a
 > member's data access. It can update or delete any dish, proposal, slot, grocery item, section or
-> comment, and update `households`. On the laptop, Claude Code can read the Keychain item and call
+> comment, ~~and update `households`~~ (closed by migration 20261201130000). On the laptop, Claude Code can read the Keychain item and call
 > PostgREST directly, so "no delete tools" limits a well-behaved client but is **not** a boundary.
 > Mitigations: attribution (`created_by`, events), the owner's Remove control (R3), and dashboard
 > ban.
@@ -79,14 +79,14 @@ dependency runs with your Keychain access, so no install script runs.
 
 1. In the app, signed in as the owner: home page → **Connect an assistant**. Copy the link. It is
    single-use and expires.
-2. In a Terminal, from the repo root, with the project's public values. The anon key and URL are
-   public; the setup command never asks for a service-role key.
+2. In a Terminal, with the project's public values (replace `/ABS/PATH/TO/repo`, as in §5). The
+   anon key and URL are public; the setup command never asks for a service-role key.
 
    ```sh
    DG_SUPABASE_URL=https://wcbjuobzeursmomcoefw.supabase.co \
    DG_SUPABASE_ANON_KEY=<the project's anon key> \
    DG_APP_URL=https://dinner-and-groceries-nr55phmu6q-uc.a.run.app \
-   node --import ./mcp/register.mjs ./mcp/setup.ts
+   node --import /ABS/PATH/TO/repo/mcp/register.mjs /ABS/PATH/TO/repo/mcp/setup.ts
    ```
 
    | Env var | Meaning |
@@ -101,9 +101,14 @@ dependency runs with your Keychain access, so no install script runs.
    Keychain and files the request. It ends with
    `Ask the household owner to approve '<name>' on the Household page.`
 4. As the owner: **Household** page (`/household`) → approve the request.
-5. **Restart the MCP client** (Claude Code, Claude desktop). A server that started before setup,
-   or before approval, keeps answering "Run the setup command first…" until it is restarted. It
-   deliberately doesn't retry setup failures.
+5. **Restart the MCP client** (Claude Code, Claude desktop). A server that started *before setup
+   stored the credentials* keeps answering "Run the setup command first…" until it is restarted;
+   it deliberately doesn't retry setup failures. Approval doesn't need a restart: membership is
+   checked on every call, so before approval the server answers `NOT_A_MEMBER` and starts working
+   on the next call once you approve.
+6. Make one tool call (for example, ask Claude to list the week). **A successful call is the
+   check that the assistant can still sign in with email and password.** Re-run it after any
+   change to prod auth settings (§7). If it comes back refused after such a change, see §7.
 
 **Never create the Keychain items by hand.** Only the setup command writes them, base64-encoded,
 through stdin. An item made with `security add-generic-password … -w <plaintext>` has the wrong
@@ -170,7 +175,27 @@ can't reach the app, check that line first for a wrong `DG_SUPABASE_URL`.
 | "Can't reach Dinner & Groceries right now; try again shortly" | Network or the Supabase URL. This one is retried on the next call. | Wait and retry. If it persists, check the `Starting:` line in the MCP log for the wrong host. |
 | "This assistant isn't an approved member of a household. Ask the household owner to approve it on the Household page." (`NOT_A_MEMBER`) | The request is waiting, was denied, or the owner removed the assistant. Takes effect on the next call. | Owner: approve it on `/household`. After a removal, redo §4 with a new invite. |
 | "The assistant isn't signed in. Run the setup command again." | The session was dropped mid-run. | Run §4's setup, then restart the MCP client. |
-| "Something went wrong talking to the app. Try again." / "…reading from the app…" | An unexpected error. The server logs only its class and status to stderr, never the text. | Retry. If it repeats, read the MCP log. |
+| "Something went wrong talking to the app. Try again." | An unexpected error in the server's own plumbing. The server logs only its class and status to stderr, never the text. | Retry. If it repeats, read the MCP log. |
+| "Something went wrong reading from the app. Try again." (`READ_FAILED`) | A read tool hit an unexpected error. | Retry. If it repeats, read the MCP log. |
+| "Something went wrong saving to the app. Try again." (`WRITE_FAILED`) | A write tool hit an unexpected error or the save was refused. Check in the app whether the change landed before retrying. | Retry. If it repeats, read the MCP log. |
+| "No recipe with that id in this household." | The id is wrong or belongs to another household. | Ask Claude to list recipes and use an id from the result. |
+| "week_start must be a real date, written YYYY-MM-DD." | A bad date was passed. | Ask again with a real date. |
+| "ingredients_text and method_text replace the recipe's. To keep them, send the text get_recipe returned." | An update would have blanked a recipe's text. It was refused. | Have Claude call `get_recipe` and send its text back with the edit. |
+
+**Messages the setup command prints** (all start the run again; none is stored):
+
+| Message | Meaning |
+|---|---|
+| "Enter the assistant account's email." / "Enter the assistant account's password." | The prompt was left empty. |
+| "That isn't an invite link. Paste the whole 'Connect an assistant' link the owner shared." | The link wasn't parseable. Copy it whole from the app. |
+| "The display name must be 1 to 60 characters." | Pick a shorter or non-empty name. |
+| "Couldn't use the macOS Keychain. Unlock it, then run setup again: see docs/runbooks/mcp-companion.md" (`KEYCHAIN_FAILED`) | The Keychain is locked or `security` failed. Unlock it and run setup again. |
+| "The app refused that email and password. Check them, then run setup again." (`SIGN_IN_REFUSED`) | Wrong credentials, or the user is banned or deleted. Check the user in the dashboard. |
+| "That invite link is invalid, expired, used, or not an assistant invite. Ask the owner for a new 'Connect an assistant' link." (`BAD_INVITE`) | Get a fresh link from the owner. |
+| "This assistant already belongs to a household or has a request waiting." | The sign-in is saved. See Recovery in §4. |
+| "This account isn't marked as an assistant. See the runbook." | Run §2 step 2's `update auth.users` for this email. |
+| "Something went wrong talking to the app. Try again, or see docs/runbooks/mcp-companion.md" | An unexpected error during setup. Try again. |
+| "Ask the household owner to approve '<name>' on the Household page." | Success. Do §4 steps 4 and 5. |
 
 ## 6. Revoke
 
@@ -192,42 +217,67 @@ can't reach the app, check that line first for a wrong `DG_SUPABASE_URL`.
 
 To bring it back later: new invite, then §4 (and §2 again if you deleted the user).
 
-## 7. Prod auth change and post-deploy checks
+## 7. Prod auth decision and post-deploy checks
 
 **Post-deploy checks.** After PR 3's migrations reach prod, and **before** creating the account in
 §2, run these read-only checks in the prod SQL editor:
 
 ```sql
+-- The §2 marker update runs as postgres and must be able to read auth.users.
 select has_table_privilege('postgres','auth.users','select');  -- expect t
-select proacl from pg_proc where proname = 'consume_invite';   -- expect no authenticated/anon execute
+-- consume_invite must not be callable by signed-in users or anonymous callers.
+select has_function_privilege('authenticated','public.consume_invite(text)','execute'); -- expect f
+select has_function_privilege('anon','public.consume_invite(text)','execute');          -- expect f
+-- Members can't change who owns a household.
 select has_column_privilege('authenticated','public.households','owner_id','UPDATE'); -- expect f
 ```
 
-Then have the owner look at the two policies changed by `20261201130000`:
+Then look at the two policies changed by `20261201130000`:
 
 ```sql
-select polname, pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)
+select polrelid::regclass, polname, pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)
 from pg_policy where polname in ('households_update', 'members_delete');
 ```
 
-- `households_update` should have `and not is_household_assistant()` in both expressions.
-- `members_delete` should have `and (user_id <> ( SELECT auth.uid()))` in its `using` expression.
+Match the expectations **by meaning, not exact text** (Postgres reformats expressions, so spacing,
+parentheses and casing differ):
+
+- `households_update` (on `households`) excludes assistants (`not is_household_assistant()`) in
+  both its `using` and `with check` expressions.
+- `members_delete` (on `members`) stops a user deleting their own membership row
+  (`user_id <> auth.uid()`, which Postgres may print as `( SELECT auth.uid())`) in its `using`
+  expression.
 
 If any result is off, stop, and don't create the assistant.
 
-**Turn email sign-up off on prod.** Without this, anyone can create an email/password user and
-use the app. Do it only after the PR 3 security review passes:
+### Owner decision: email sign-up on prod
 
-1. Dashboard → Authentication → Providers → **Email** → turn **Enable email signup** off (leave
-   the Email provider itself on, so the assistant can sign in). Save.
-2. **Never run `supabase config push`.** It would overwrite other prod auth settings from the
-   local file. Local `supabase/config.toml` keeps sign-up **on** because the E2E seed signs users
-   up by email.
-3. Verify:
-   - a `signUp` with an email and password for a new address is refused (the sign-up request
-     returns an error such as "Signups not allowed", and no user appears in the dashboard);
-   - Google sign-in still works for a new user (try with an account that isn't a member yet and
-     confirm you reach the app's sign-in result, not an error).
-   - The assistant can still sign in with email and password.
+**Recommendation: leave prod as it is today.** Email sign-up already requires email confirmation
+(spec R6), and a stray account can only create its own isolated household, with no access to yours.
+The durable fix is tracked in **#317**: a before-user-created auth hook that allows email sign-ups
+only for allow-listed domains.
 
-Do this before §2 so the assistant is the only email/password user created from now on.
+The spec wanted email sign-up off while keeping new Google sign-ups and the assistant's email and
+password login. **Hosted Supabase has no single toggle that does only that.** The two that exist
+each cost something:
+
+| Setting | What it blocks | The cost |
+|---|---|---|
+| Dashboard → Authentication → **Allow new users to sign up** (global; `[auth] enable_signup`) | **All** new users, Google included. | You can't onboard future family members through invites. |
+| Dashboard → Authentication → Providers → **Email** → disable the provider (locally `[auth.email] enable_signup` is the provider-level flag) | Email sign-up **and email login**. | The assistant can't sign in; existing email users are locked out too. |
+
+If the owner still chooses a toggle:
+
+1. Make the change in the dashboard only. **Never run `supabase config push`**: it would overwrite
+   other prod auth settings from the local file. Local `supabase/config.toml` keeps sign-up **on**
+   because the E2E seed signs users up by email.
+2. Verify straight away:
+   - **An existing user's Google sign-in works.** Sign in with Google as a current member and
+     reach the app. This is required after *any* auth change.
+   - A `signUp` with a new email and password is refused (an error such as "Signups not
+     allowed", and no new user in the dashboard).
+   - With the global toggle off, expect a brand-new Google account to be refused as well. That is
+     the cost above, not a fault.
+   - Once the assistant exists (§4 step 6), a tool call still succeeds. **If email sign-in for the
+     assistant is refused after a change, you disabled the Email provider; turn it back on.**
+3. To undo, flip the same setting back and repeat the existing-user Google check.
