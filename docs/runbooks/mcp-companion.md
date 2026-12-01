@@ -1,8 +1,8 @@
 # Runbook: the MCP companion (Claude as a household assistant)
 
 For the household owner. It covers creating the assistant account, installing and setting up the
-local stdio MCP server, registering it with Claude Code and Claude desktop, revoking it, and
-and the prod auth decision.
+local stdio MCP server, registering it with Claude Code and Claude desktop, revoking it, and the
+prod auth decision.
 
 Design: `docs/superpowers/specs/2026-11-11-mcp-companion-design.md`.
 
@@ -24,10 +24,10 @@ the accepted residual risk:
 
 > Accepted residual risk (for the security review): otherwise an approved assistant has exactly a
 > member's data access. It can update or delete any dish, proposal, slot, grocery item, section or
-> comment, ~~and update `households`~~ (closed by migration 20261201130000). On the laptop, Claude Code can read the Keychain item and call
-> PostgREST directly, so "no delete tools" limits a well-behaved client but is **not** a boundary.
-> Mitigations: attribution (`created_by`, events), the owner's Remove control (R3), and dashboard
-> ban.
+> comment, ~~and update `households`~~ (closed by migration 20261201130000). On the laptop, Claude
+> Code can read the Keychain item and call PostgREST directly, so "no delete tools" limits a
+> well-behaved client but is **not** a boundary. Mitigations: attribution (`created_by`, events),
+> the owner's Remove control (R3), and dashboard ban.
 
 Two updates since the spec was written:
 
@@ -196,7 +196,23 @@ password: fix the key and restart; don't rerun setup.** A refused password is `s
 | "week_start must be a real date, written YYYY-MM-DD." | A bad date was passed. | Ask again with a real date. |
 | "ingredients_text and method_text replace the recipe's. To keep them, send the text get_recipe returned." | An update would have blanked a recipe's text. It was refused. | Have Claude call `get_recipe` and send its text back with the edit. |
 
-**Messages the setup command prints** (all start the run again; none is stored):
+**Messages the setup command prints.** Each one ends the run. What it leaves in the Keychain
+depends on how far the run got:
+
+- **Nothing changed:** the empty-prompt messages, "That isn't an invite link…", "The display name
+  must be…" and "Setup stopped: the input ended…". These are checked before the Keychain is
+  touched, so whatever was stored before is still there.
+- **Partly written:** `KEYCHAIN_FAILED`. The write failed part-way, so the old session may be gone
+  and the new email and password only partly saved. Unlock the Keychain and run setup again.
+- **The new email and password saved, the old session deleted, no new session:**
+  `SIGN_IN_REFUSED`, and "Can't reach Dinner & Groceries…" during sign-in. A running server
+  loses its session too, and signs in again with what was saved. Fix the cause, run setup again,
+  then restart the MCP client.
+- **The new email, password and session saved, but no request filed:** `BAD_INVITE`, "This account
+  isn't marked as an assistant…" and "Something went wrong talking to the app…" (that last one
+  saves a session only if the sign-in itself worked).
+- **Everything saved:** "This assistant already belongs to a household…" (exit 0) and the success
+  line.
 
 | Message | Meaning |
 |---|---|
@@ -214,10 +230,39 @@ password: fix the key and restart; don't rerun setup.** A refused password is `s
 
 ## 6. Revoke
 
+0. **First, snapshot what the assistant did (read-only).** Remove nulls its attribution:
+   `created_by` on dishes, `proposed_by` on proposals, and `member_id` on comments and events. It
+   also deletes its reactions. After that, nothing says which rows it wrote, and recipes have no
+   history yet (#275). Find its member id on `/household`, or in the prod SQL editor:
+
+   ```sql
+   select id, display_name from public.members where role = 'assistant';
+   ```
+
+   Then run this in the prod SQL editor, with that id in all four places:
+
+   ```sql
+   -- Read-only: what the assistant created, before Remove nulls the attribution.
+   select 'dish' as kind, id, title, created_at from public.dishes where created_by = '<assistant member id>'
+   union all
+   select 'proposal', id, note, created_at from public.proposals where proposed_by = '<assistant member id>'
+   union all
+   select 'comment', id, body, created_at from public.comments where member_id = '<assistant member id>'
+   union all
+   select 'event:' || event_type, id, payload::text, created_at from public.events where member_id = '<assistant member id>'
+   order by created_at;
+   ```
+
+   **Save the output** (download it as CSV) somewhere outside the app. It is the only record of
+   what to check or clean up once the assistant is removed.
 1. Owner: **Household** (`/household`) → **Remove** the assistant. This takes effect on its next
    call.
 2. Optional, if you doubt the account or the laptop: Dashboard → Authentication → Users → the
-   assistant → **Ban user** (or delete it). A ban also stops its refresh token.
+   assistant → **Ban user** (or delete it). A ban also stops its refresh token, and refuses the
+   server's password sign-in.
+
+   **Remove is the immediate stop; a ban alone is not: the current access token keeps member
+   access until it expires.**
 3. On the laptop, delete the three Keychain items (service `dinner-and-groceries-mcp`, or your
    `DG_KEYCHAIN_SERVICE`):
 
