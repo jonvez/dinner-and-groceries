@@ -516,6 +516,7 @@ export type Database = {
           expires_at: string
           household_id: string
           id: string
+          kind: string
           token: string
         }
         Insert: {
@@ -526,6 +527,7 @@ export type Database = {
           expires_at?: string
           household_id: string
           id?: string
+          kind?: string
           token: string
         }
         Update: {
@@ -536,6 +538,7 @@ export type Database = {
           expires_at?: string
           household_id?: string
           id?: string
+          kind?: string
           token?: string
         }
         Relationships: [
@@ -815,6 +818,7 @@ export type Database = {
           section_position: number
         }[]
       }
+      is_assistant_account: { Args: never; Returns: boolean }
       is_household_owner: { Args: never; Returns: boolean }
       save_recipe: { Args: { p_recipe: Json }; Returns: string }
     }
@@ -831,7 +835,7 @@ export type Database = {
         | "trip_completed"
         | "recipe_ingested"
       meal_type: "breakfast" | "lunch" | "dinner" | "snack"
-      member_role: "owner" | "member"
+      member_role: "owner" | "member" | "assistant"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -975,7 +979,7 @@ export const Constants = {
         "recipe_ingested",
       ],
       meal_type: ["breakfast", "lunch", "dinner", "snack"],
-      member_role: ["owner", "member"],
+      member_role: ["owner", "member", "assistant"],
     },
   },
 } as const

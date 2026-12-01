@@ -85,6 +85,27 @@ describe("generateInvite", () => {
       household_id: "hh-1",
       token: "TOK",
       created_by: "user-1",
+      kind: "member",
+    });
+  });
+
+  it("inserts an assistant invite when asked for one", async () => {
+    const client = insertClient({
+      data: { token: "TOK", expires_at: "2026-07-01T00:00:00Z" },
+      error: null,
+    });
+    const result = await generateInvite(client, {
+      householdId: "hh-1",
+      createdBy: "user-1",
+      kind: "assistant",
+      mintToken: () => "TOK",
+    });
+    expect(result.ok).toBe(true);
+    expect(client._insert).toHaveBeenCalledWith({
+      household_id: "hh-1",
+      token: "TOK",
+      created_by: "user-1",
+      kind: "assistant",
     });
   });
 
