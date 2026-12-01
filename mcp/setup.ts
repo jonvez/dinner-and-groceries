@@ -14,6 +14,9 @@ import { KeychainStore } from "./secret-store";
 import { REQUEST_FAILED, runSetup } from "./setup-flow";
 
 async function main() {
+  // A failure until runSetup says otherwise: if the process ends any other way
+  // (an input that closes, a promise that never settles), it must not exit 0.
+  process.exitCode = 1;
   let config: McpConfig;
   try {
     config = readConfig();

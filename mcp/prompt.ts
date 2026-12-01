@@ -10,9 +10,19 @@
  *
  * History is off. Otherwise the up arrow at the next prompt would recall the
  * secret and print it.
+ *
+ * When the input ends (EOF, Ctrl-D, a pipe that closes) the question waiting
+ * is rejected with `InputClosedError`, as is any asked later. readline itself
+ * would leave it pending forever, and the command would exit 0 having done
+ * nothing.
  */
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
+
+/** The input ended before the question was answered. */
+export class InputClosedError extends Error {
+  override name = "InputClosedError";
+}
 
 export type Prompter = {
   ask(question: string): Promise<string>;
@@ -52,13 +62,31 @@ export function createPrompter(options: PrompterOptions): Prompter {
     onInterrupt?.();
   });
 
+  let closed = false;
+  let abandon: ((error: InputClosedError) => void) | undefined;
+  rl.on("close", () => {
+    closed = true;
+    abandon?.(new InputClosedError("The input ended"));
+  });
+
+  /** `rl.question`, but rejected if the input ends first. */
+  function question(text: string): Promise<string> {
+    if (closed) return Promise.reject(new InputClosedError("The input ended"));
+    return new Promise<string>((resolve, reject) => {
+      abandon = reject;
+      rl.question(text)
+        .then(resolve, reject)
+        .finally(() => (abandon = undefined));
+    });
+  }
+
   return {
-    ask: (question) => rl.question(question),
-    async askSecret(question) {
-      output.write(question);
+    ask: (text) => question(text),
+    async askSecret(text) {
+      output.write(text);
       muted = true;
       try {
-        return await rl.question("");
+        return await question("");
       } finally {
         muted = false;
         // readline's own line break went through the shut gate.

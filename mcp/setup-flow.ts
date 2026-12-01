@@ -28,10 +28,17 @@ export const SIGN_IN_REFUSED =
   "The app refused that email and password. Check them, then run setup again.";
 export const BAD_INVITE =
   "That invite link is invalid, expired, used, or not an assistant invite. Ask the owner for a new 'Connect an assistant' link.";
+/**
+ * Not a failure: the sign-in is saved, and a rerun by an approved assistant (a
+ * new password, a lost session) always ends here. Printed as a normal line,
+ * with exit 0.
+ */
 export const ALREADY_REQUESTED =
-  "This assistant already belongs to a household or has a request waiting.";
+  "This assistant already belongs to a household or has a request waiting. Its sign-in is saved. If the owner has approved it, restart your MCP client; otherwise ask them to approve it on the Household page.";
 export const NOT_AN_ASSISTANT = "This account isn't marked as an assistant. See the runbook.";
 export const REQUEST_FAILED = `Something went wrong talking to the app. Try again, or see ${RUNBOOK}`;
+export const INPUT_ENDED =
+  "Setup stopped: the input ended before every question was answered. Nothing was saved; run setup again in a terminal.";
 
 export type SetupIo = {
   ask(question: string): Promise<string>;
@@ -117,7 +124,14 @@ async function askAll(io: SetupIo): Promise<Answers | string> {
 
 /** Runs setup; returns the exit code. */
 export async function runSetup(io: SetupIo, deps: SetupDeps): Promise<number> {
-  const answers = await askAll(io);
+  let answers: Answers | string;
+  try {
+    answers = await askAll(io);
+  } catch {
+    // A prompt fails only when its input has ended (EOF, Ctrl-D).
+    io.warn(INPUT_ENDED);
+    return 1;
+  }
   if (typeof answers === "string") {
     io.warn(answers);
     return 1;
@@ -148,7 +162,12 @@ export async function runSetup(io: SetupIo, deps: SetupDeps): Promise<number> {
       p_display_name: answers.displayName,
     });
     if (error) {
-      io.warn(requestErrorMessage(error));
+      const message = requestErrorMessage(error);
+      if (message === ALREADY_REQUESTED) {
+        io.say(message);
+        return 0;
+      }
+      io.warn(message);
       return 1;
     }
   } catch {

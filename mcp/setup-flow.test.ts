@@ -10,6 +10,7 @@ import {
   BAD_INVITE,
   BAD_LINK,
   BAD_NAME,
+  INPUT_ENDED,
   KEYCHAIN_FAILED,
   NOT_AN_ASSISTANT,
   REQUEST_FAILED,
@@ -226,8 +227,6 @@ describe("runSetup", () => {
       ["22023", "request_assistant_membership: invalid token", BAD_INVITE],
       ["22023", "consume_invite: invite expired", BAD_INVITE],
       ["22023", "consume_invite: invite already used", BAD_INVITE],
-      ["23505", "request_assistant_membership: a request is already pending", ALREADY_REQUESTED],
-      ["23505", "request_assistant_membership: user already belongs to a household", ALREADY_REQUESTED],
       ["42501", "request_assistant_membership: not an assistant account", NOT_AN_ASSISTANT],
       ["28000", "request_assistant_membership: not authenticated", REQUEST_FAILED],
       ["XX000", `internal ${TOKEN}`, REQUEST_FAILED],
@@ -241,12 +240,31 @@ describe("runSetup", () => {
       expect(s.printed()).not.toContain(message);
     });
 
+    // A rerun by an approved assistant (a new password, a lost session) always
+    // ends here: its sign-in is saved, so this is not a failure.
+    it.each([
+      ["a request is already pending"],
+      ["user already belongs to a household"],
+    ])("23505 (%s): says the sign-in is saved and what to do, and exits 0", async (reason) => {
+      const store = new MemoryStore();
+      const message = `request_assistant_membership: ${reason}`;
+      const s = setup({}, fakeClient({ error: { code: "23505", message } }), store);
+
+      expect(await s.run()).toBe(0);
+
+      expect(s.said).toEqual([ALREADY_REQUESTED]);
+      expect(s.warned).toEqual([]);
+      expect(await store.get("password")).toBe(PASSWORD);
+      expect(s.client.stopAutoRefresh).toHaveBeenCalled();
+      expect(s.printed()).not.toContain(message);
+    });
+
     it("has the brief's copy", () => {
       expect(BAD_INVITE).toBe(
         "That invite link is invalid, expired, used, or not an assistant invite. Ask the owner for a new 'Connect an assistant' link.",
       );
       expect(ALREADY_REQUESTED).toBe(
-        "This assistant already belongs to a household or has a request waiting.",
+        "This assistant already belongs to a household or has a request waiting. Its sign-in is saved. If the owner has approved it, restart your MCP client; otherwise ask them to approve it on the Household page.",
       );
       expect(NOT_AN_ASSISTANT).toBe("This account isn't marked as an assistant. See the runbook.");
     });
@@ -258,6 +276,39 @@ describe("runSetup", () => {
 
       expect(s.warned).toEqual([REQUEST_FAILED]);
       expectNoSecrets(s.printed());
+    });
+  });
+
+  describe("when the input ends before every answer is in", () => {
+    it.each([/email/i, /password/i, /link/i, /name/i])(
+      "at the %s prompt: stops with exit 1, says so, and stores nothing",
+      async (prompt) => {
+        const store = new MemoryStore();
+        const set = vi.spyOn(store, "set");
+        const del = vi.spyOn(store, "delete");
+        const s = setup({}, fakeClient(), store);
+        const ended = new Error("input ended");
+        const ask = s.io.ask;
+        const askSecret = s.io.askSecret;
+        s.io.ask = vi.fn(async (q: string) => (prompt.test(q) ? Promise.reject(ended) : ask(q)));
+        s.io.askSecret = vi.fn(async (q: string) =>
+          prompt.test(q) ? Promise.reject(ended) : askSecret(q),
+        );
+
+        expect(await s.run()).toBe(1);
+
+        expect(s.warned).toEqual([INPUT_ENDED]);
+        expect(s.said).toEqual([]);
+        expect(set).not.toHaveBeenCalled();
+        expect(del).not.toHaveBeenCalled();
+        expect(s.connect).not.toHaveBeenCalled();
+      },
+    );
+
+    it("has copy that says nothing was saved", () => {
+      expect(INPUT_ENDED).toBe(
+        "Setup stopped: the input ended before every question was answered. Nothing was saved; run setup again in a terminal.",
+      );
     });
   });
 

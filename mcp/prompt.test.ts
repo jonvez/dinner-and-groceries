@@ -3,7 +3,7 @@ import { PassThrough } from "node:stream";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createPrompter } from "./prompt";
+import { InputClosedError, createPrompter } from "./prompt";
 import type { Prompter } from "./prompt";
 
 const SECRET = "hunter2-Sekret";
@@ -69,6 +69,42 @@ describe("createPrompter", () => {
 
     expect(await name).toBe("Robo");
     expect(printed()).toContain("Robo");
+  });
+
+  describe("when the input ends (EOF, or Ctrl-D)", () => {
+    it("rejects the question waiting for an answer", async () => {
+      const { input, prompter } = terminal();
+      open = prompter;
+
+      const answer = prompter.ask("Email: ");
+      await tick();
+      input.end();
+
+      await expect(answer).rejects.toBeInstanceOf(InputClosedError);
+    });
+
+    it("rejects a secret question, and puts back the line break the mute swallowed", async () => {
+      const { input, prompter, printed } = terminal();
+      open = prompter;
+
+      const answer = prompter.askSecret("Password: ");
+      await tick();
+      input.write("hunter");
+      input.end();
+
+      await expect(answer).rejects.toBeInstanceOf(InputClosedError);
+      expect(printed().endsWith("Password: \n")).toBe(true);
+      expect(printed()).not.toContain("hunter");
+    });
+
+    it("rejects a question asked after it ended", async () => {
+      const { input, prompter } = terminal();
+      open = prompter;
+      input.end();
+      await tick();
+
+      await expect(prompter.ask("Invite link: ")).rejects.toBeInstanceOf(InputClosedError);
+    });
   });
 
   it("keeps no history, so the up arrow can't bring the secret back", async () => {

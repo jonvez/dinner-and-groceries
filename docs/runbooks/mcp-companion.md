@@ -114,12 +114,19 @@ dependency runs with your Keychain access, so no install script runs.
 through stdin. An item made with `security add-generic-password … -w <plaintext>` has the wrong
 encoding for the server to read, and puts the secret in `argv`, where other processes can see it.
 
-**Recovery.** If setup says "This assistant already belongs to a household or has a request
-waiting", the sign-in **is** saved. Ask the owner to approve the request on the Household page if
-they haven't, then restart the MCP client. There's no need to run setup again.
+**Recovery.** If setup ends with "This assistant already belongs to a household or has a request
+waiting. Its sign-in is saved. …", that is not a failure, and setup exits 0: the sign-in **is**
+saved. Ask the owner to approve the request on the Household page if they haven't, then restart
+the MCP client. There's no need to run setup again.
 
-Running setup again later (a new password, say) deletes the stored session first, so the new
-credentials are used. Restart the MCP client afterwards.
+Running setup again later (a new password, say, or after "The assistant's sign-in was refused")
+deletes the stored session first, so the new credentials are used. It still asks for an invite
+link, but **any earlier 'Connect an assistant' link will do**, even a used or expired one: for an
+assistant that already belongs to the household, the request is answered before the invite is
+checked, and the run ends with the message above. Restart the MCP client afterwards.
+
+Setup needs a person at a terminal. If its input ends early (Ctrl-D, or no terminal), it stops
+with "Setup stopped: the input ended…", stores nothing, and exits 1.
 
 ## 5. Register the server with your Claude clients
 
@@ -199,9 +206,10 @@ password: fix the key and restart; don't rerun setup.** A refused password is `s
 | "Couldn't use the macOS Keychain. Unlock it, then run setup again: see docs/runbooks/mcp-companion.md" (`KEYCHAIN_FAILED`) | The Keychain is locked or `security` failed. Unlock it and run setup again. |
 | "The app refused that email and password. Check them, then run setup again." (`SIGN_IN_REFUSED`) | Wrong credentials, or the user is banned or deleted. Check the user in the dashboard. |
 | "That invite link is invalid, expired, used, or not an assistant invite. Ask the owner for a new 'Connect an assistant' link." (`BAD_INVITE`) | Get a fresh link from the owner. |
-| "This assistant already belongs to a household or has a request waiting." | The sign-in is saved. See Recovery in §4. |
+| "This assistant already belongs to a household or has a request waiting. Its sign-in is saved. If the owner has approved it, restart your MCP client; otherwise ask them to approve it on the Household page." | Not a failure (exit 0). See Recovery in §4. |
 | "This account isn't marked as an assistant. See the runbook." | Run §2 step 2's `update auth.users` for this email. |
 | "Something went wrong talking to the app. Try again, or see docs/runbooks/mcp-companion.md" | An unexpected error during setup. Try again. |
+| "Setup stopped: the input ended before every question was answered. Nothing was saved; run setup again in a terminal." | The input closed at a prompt (Ctrl-D, or no terminal). Run it again in a Terminal. |
 | "Ask the household owner to approve '<name>' on the Household page." | Success. Do §4 steps 4 and 5. |
 
 ## 6. Revoke
