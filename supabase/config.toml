@@ -228,6 +228,8 @@ web3 = 30
 # secret = ""
 
 [auth.email]
+# Prod has email sign-up OFF, set in the dashboard (docs/runbooks/mcp-companion.md §7); never
+# `supabase config push`. Local keeps it ON: the E2E seed signs users up by email/password.
 # Allow/disallow new user signups via email to your project.
 enable_signup = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
