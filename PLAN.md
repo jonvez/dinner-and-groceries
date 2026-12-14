@@ -85,6 +85,11 @@ cloud — conditional PASS, 2026-07-21); bring-up in `docs/runbooks/production-b
   - **In auto mode Claude cannot run the write itself.** The auto-mode permission checker denies
     prod-modifying `db query --linked` calls as a shared-resource change (read-only selects pass). Hand
     Jon the exact command to run as `! npx supabase db query --linked -f <file>` instead of retrying.
+- **Household content (a recipe, a grocery item) can't be written to prod over SQL — use the app.**
+  `save_recipe` is `SECURITY INVOKER` and derives household and author from the signed-in session,
+  so a Management-API SQL call has no household to write into. Until the MCP companion (#280) ships,
+  putting a recipe in from Claude means filling in `/recipes/new` in Jon's Chrome (Claude in Chrome),
+  where he is already signed in.
 - **The prod deploy build is a required check** (`Production build (Docker)`): it runs the real image
   `next build`, catching prod-only breakage the standalone typecheck misses (e.g. a `.dockerignore`-excluded
   import). A red deploy = stale prod — don't let it go silently red.
