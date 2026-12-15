@@ -132,6 +132,16 @@ cloud — conditional PASS, 2026-07-21); bring-up in `docs/runbooks/production-b
   `supabase login` token. **Merge is now the way a migration reaches prod** (ADR 0015) — do not hand-apply
   one from a feature branch, since a prod version that is not on `main` is remote-ahead drift and blocks
   every subsequent deploy.
+- **Every `npm ci` / `npm install` re-breaks the local Supabase CLI on macOS 27 (#302).** The pinned
+  2.107.0 binary has an invalid code signature and gets SIGKILLed (exit 137, even for `db query
+  --linked`). The local stopgap is an ad-hoc re-sign, and an install overwrites it:
+  `codesign --force -s - node_modules/@supabase/cli-darwin-arm64/bin/supabase`. Re-run it after every
+  install until #302's CLI upgrade lands.
+- **The MCP companion is installed on Jon's laptop** (runbook `docs/runbooks/mcp-companion.md`): it's
+  registered in Claude Code at user scope as `dinner-and-groceries`, its sign-in lives in Keychain
+  service `dinner-and-groceries-mcp`, and the prod household member is "Jon Claude" (`role =
+  'assistant'`). To revoke it, follow runbook §6. Snapshot what it wrote **before** Remove, because
+  Remove clears the record of which rows it wrote.
 - **Auto mode is NOT project-settable** (CC v2.1.142+): `defaultMode: "auto"` in `.claude/settings.json` is
   silently ignored (a repo can't self-grant auto). To use auto mode here, `Shift+Tab` each session or launch
   `claude --permission-mode auto`. Persistent-everywhere only via `~/.claude/settings.json`. The `allow` list

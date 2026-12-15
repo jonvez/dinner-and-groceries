@@ -47,7 +47,10 @@ Do §7's pre-checks first.
    - **Email:** an address on a domain you control (for example `claude-laptop@<your domain>`), so
      password-reset mail can't be intercepted;
    - **Password:** long and random (a password manager's generator, 32+ characters). Keep it until
-     setup in §4, then it lives in the Keychain;
+     setup in §4, then it lives in the Keychain. **Don't leave this field empty.** Supabase then
+     creates a user with *no* password, and setup can only say "The app refused that email and
+     password" (seen 2026-12-14). The fix is to delete the user, create it again with a password, and
+     re-run step 2's marker update (deleting the user removes the marker too);
    - tick **Auto Confirm User**.
 2. Dashboard → SQL editor, run this once. It marks the account as an assistant. Only the service
    role and the dashboard can write `raw_app_meta_data`; a user can't mark themselves.
@@ -220,7 +223,7 @@ depends on how far the run got:
 | "That isn't an invite link. Paste the whole 'Connect an assistant' link the owner shared." | The link wasn't parseable. Copy it whole from the app. |
 | "The display name must be 1 to 60 characters." | Pick a shorter or non-empty name. |
 | "Couldn't use the macOS Keychain. Unlock it, then run setup again: see docs/runbooks/mcp-companion.md" (`KEYCHAIN_FAILED`) | The Keychain is locked or `security` failed. Unlock it and run setup again. |
-| "The app refused that email and password. Check them, then run setup again." (`SIGN_IN_REFUSED`) | Wrong credentials, or the user is banned or deleted. Check the user in the dashboard. |
+| "The app refused that email and password. Check them, then run setup again." (`SIGN_IN_REFUSED`) | Wrong credentials, the user is banned or deleted, or **the user was created without a password** (§2 step 1). Check the user in the dashboard. A password-less user must be deleted and created again. |
 | "That invite link is invalid, expired, used, or not an assistant invite. Ask the owner for a new 'Connect an assistant' link." (`BAD_INVITE`) | Get a fresh link from the owner. |
 | "This assistant already belongs to a household or has a request waiting. Its sign-in is saved. If the owner has approved it, restart your MCP client; otherwise ask them to approve it on the Household page." | Not a failure (exit 0). See Recovery in §4. |
 | "This account isn't marked as an assistant. See the runbook." | Run §2 step 2's `update auth.users` for this email. |
