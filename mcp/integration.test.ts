@@ -34,7 +34,7 @@ import { createMcpServer } from "./register-tools";
 import { MemoryStore } from "./secret-store";
 import { runSetup } from "./setup-flow";
 import { NOT_A_MEMBER, NOT_FOUND_RECIPE, buildContext } from "./tools/context";
-import { KEEP_TEXT_ERROR } from "./tools/write-tools";
+import { KEEP_TEXT_ERROR, NO_CHIPS_WARNING } from "./tools/write-tools";
 
 const ENABLED = process.env.DG_INTEGRATION === "1";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
@@ -214,7 +214,9 @@ describe.skipIf(!ENABLED)("MCP server against the local stack", () => {
 
   // In the app's canonical form (steps numbered through the phases), so the text
   // comes back exactly as sent.
-  const METHOD = "## Prep\n1. Chop the onion.\n2. Soften it in butter.\n\n## Cook\n3. Simmer for 10 minutes.";
+  // With [[...]] chips, so the round trip also proves they survive the database (#333).
+  const METHOD =
+    "## Prep\n1. Chop [[1 onion]].\n2. Soften it in [[2 tbsp butter]].\n\n## Cook\n3. Simmer for 10 minutes.";
   let dishId: string;
 
   it("saves a recipe and reads its method back", async () => {
@@ -225,11 +227,22 @@ describe.skipIf(!ENABLED)("MCP server against the local stack", () => {
     });
     dishId = created.id;
     expect(created.url).toBe(`${APP_URL}/recipes/${dishId}`);
+    expect(created.warnings).toBeUndefined();
 
     const recipe = await callOk("get_recipe", { id: dishId });
 
     expect(recipe.title).toBe(`MCP soup ${RUN}`);
     expect(recipe.methodText).toBe(METHOD);
+  });
+
+  it("saves a recipe whose steps have no chips, and says so", async () => {
+    const created = await callOk("save_recipe", {
+      title: `MCP chipless soup ${RUN}`,
+      ingredients_text: "1 onion",
+      method_text: "1. Chop the onion.",
+    });
+
+    expect(created.warnings).toEqual([NO_CHIPS_WARNING]);
   });
 
   it("proposes it for this week, as the assistant", async () => {

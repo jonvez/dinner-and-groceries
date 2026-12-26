@@ -23,7 +23,8 @@ import {
 } from "@/app/grocery/mutations-core";
 import { loadRecipeDetail } from "@/app/recipes/[id]/detail-core";
 import { emitEvent } from "@/lib/analytics/events";
-import { countSteps, parseMethod } from "@/lib/recipes/method-parse";
+import { countSteps, parseMethod, parseSpans } from "@/lib/recipes/method-parse";
+import type { Phase } from "@/lib/recipes/method-parse";
 import {
   RECIPE_NOT_FOUND,
   SAVE_FAILED,
@@ -81,6 +82,25 @@ function saveErrorMessage(error: string): string {
   return error;
 }
 
+/**
+ * A recipe with ingredients but no `[[...]]` chip anywhere in its method: cook
+ * mode then shows no amounts in the steps (#333). A warning, not a refusal:
+ * some ingredients rightly never get a chip (salt to taste, a garnish), and
+ * matching a chip to its ingredient line is too loose to block a save on.
+ */
+export const NO_CHIPS_WARNING =
+  "No step shows an ingredient amount, so the cook has to scroll back up to the ingredient list. Wrap each ingredient where a step uses it, e.g. 'Add [[1 tbsp oyster sauce]].', and save again.";
+
+/** Whether any step, note or intro line of the method holds a `[[...]]` chip. */
+function hasChips(phases: Phase[]): boolean {
+  const lines = phases.flatMap((p) => [
+    p.title,
+    ...p.intro,
+    ...p.steps.flatMap((step) => [step.body, ...step.notes]),
+  ]);
+  return lines.some((line) => parseSpans(line).some((span) => span.kind === "ingredient"));
+}
+
 /** An update that would blank text the recipe has: refused rather than wiping it. */
 export const KEEP_TEXT_ERROR =
   "ingredients_text and method_text replace the recipe's. To keep them, send the text get_recipe returned.";
@@ -89,12 +109,16 @@ const saveRecipeTool = defineTool(
   {
     name: "save_recipe",
     description:
-      "Create a recipe, or update one by id. ingredients_text is one ingredient per line, with '## Section' lines for groups; method_text is numbered steps ('1. ...'), with '## Phase' lines for phases and '- ' lines for notes on the step above (the format get_recipe returns). On an update, the ingredients and method are replaced by the text given, so to change only the title or servings, pass get_recipe's ingredientsText and methodText unchanged (text that parses to no ingredients or no steps, over a recipe that has some, is refused); any other field left out (servings, source_url, times, tags, the photo) keeps its saved value. Returns the recipe's id and URL.",
+      "Create a recipe, or update one by id. ingredients_text is one ingredient per line, with '## Section' lines for groups; method_text is numbered steps ('1. ...'), with '## Phase' lines for phases and '- ' lines for notes on the step above (the format get_recipe returns). Where a step uses an ingredient, wrap its amount and name in double brackets so cook mode shows it in the step, e.g. '2. Add [[1 tbsp oyster sauce]] and [[2 tsp fish sauce]].'; without them the cook has to scroll back up to the ingredient list. If no step has one, the result carries a warning. On an update, the ingredients and method are replaced by the text given, so to change only the title or servings, pass get_recipe's ingredientsText and methodText unchanged (text that parses to no ingredients or no steps, over a recipe that has some, is refused); any other field left out (servings, source_url, times, tags, the photo) keeps its saved value. Returns the recipe's id and URL.",
     inputSchema: {
       id: z.uuid().optional().describe("The recipe to update. Leave out to create a new one."),
       title: z.string().min(1).max(200),
       ingredients_text: z.string().describe("One ingredient per line; '## Section' opens a group."),
-      method_text: z.string().describe("Numbered steps; '## Phase' opens a phase."),
+      method_text: z
+        .string()
+        .describe(
+          "Numbered steps; '## Phase' opens a phase; '[[1 lb pork]]' shows an ingredient's amount in the step that uses it.",
+        ),
       servings: z.string().max(100).optional().describe('For example "4" or "2 loaves".'),
       source_url: z.string().optional().describe("Where the recipe came from (http or https)."),
       prep_minutes: minutes("Prep"),
@@ -185,9 +209,16 @@ const saveRecipeTool = defineTool(
         });
       }
 
+      const missingChips =
+        parseIngredientSections(input.ingredients_text).length > 0 &&
+        !hasChips(parseMethod(input.method_text));
       return {
         ok: true,
-        data: { id: result.dishId, url: `${ctx.appUrl}/recipes/${result.dishId}` },
+        data: {
+          id: result.dishId,
+          url: `${ctx.appUrl}/recipes/${result.dishId}`,
+          ...(missingChips ? { warnings: [NO_CHIPS_WARNING] } : {}),
+        },
       };
     },
   },
