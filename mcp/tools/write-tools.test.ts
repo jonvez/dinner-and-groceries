@@ -7,7 +7,7 @@ import type { DbClient } from "../client";
 import { BAD_DATE, NOT_FOUND_RECIPE, WRITE_FAILED } from "./context";
 import { RAW_ERROR, callsTo, fakeSupabase } from "./test-fakes";
 import type { FakeCall, FakeOptions } from "./test-fakes";
-import { KEEP_TEXT_ERROR, WRITE_TOOLS } from "./write-tools";
+import { KEEP_TEXT_ERROR, NO_CHIPS_WARNING, WRITE_TOOLS } from "./write-tools";
 
 const APP_URL = "https://app.example.test";
 const DISH_ID = "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -82,7 +82,7 @@ describe("save_recipe", () => {
   const text = {
     title: "Soup",
     ingredients_text: "2 carrots\n1 onion",
-    method_text: "1. Chop.\n2. Simmer.",
+    method_text: "1. Chop [[2 carrots]] and [[1 onion]].\n2. Simmer.",
   };
 
   /** A stored dish with every field set, for the update tests. */
@@ -536,6 +536,94 @@ describe("save_recipe", () => {
 
     expect(result).toEqual({ ok: false, error: "Give the recipe a title." });
     expect(callsTo(calls, "rpc:save_recipe")).toEqual([]);
+  });
+
+  describe("ingredient chips", () => {
+    /** The shared `text`, with every chip taken out of its method. */
+    const unchipped = { ...text, method_text: "1. Chop.\n2. Simmer." };
+
+    it("documents the [[...]] chip syntax, with an example, in the tool and its method_text field", () => {
+      const def = tool("save_recipe");
+      expect(def.description).toMatch(/\[\[[^\]]+\]\]/);
+      const methodField = def.inputSchema.method_text as z.ZodType;
+      expect(methodField.description ?? "").toMatch(/\[\[[^\]]+\]\]/);
+    });
+
+    it("saves a recipe whose steps have no chips, and warns that they show no amounts", async () => {
+      const { client, calls } = fakeSupabase({ rpc: { save_recipe: { data: NEW_DISH_ID } } });
+
+      const result = await run("save_recipe", client, unchipped);
+
+      expect(result).toEqual({
+        ok: true,
+        data: {
+          id: NEW_DISH_ID,
+          url: `${APP_URL}/recipes/${NEW_DISH_ID}`,
+          warnings: [NO_CHIPS_WARNING],
+        },
+      });
+      // The warning shows the assistant the syntax to use.
+      expect(NO_CHIPS_WARNING).toMatch(/\[\[[^\]]+\]\]/);
+      savedRecipe(calls);
+    });
+
+    it("gives no warning when the steps have chips", async () => {
+      const { client } = fakeSupabase({ rpc: { save_recipe: { data: NEW_DISH_ID } } });
+
+      const result = await run("save_recipe", client, text);
+
+      expect(result).toEqual({
+        ok: true,
+        data: { id: NEW_DISH_ID, url: `${APP_URL}/recipes/${NEW_DISH_ID}` },
+      });
+    });
+
+    it("counts a chip in a step's note", async () => {
+      const { client } = fakeSupabase({ rpc: { save_recipe: { data: NEW_DISH_ID } } });
+
+      const result = await run("save_recipe", client, {
+        ...unchipped,
+        method_text: "1. Chop the vegetables.\n- That's [[2 carrots]] and [[1 onion]].",
+      });
+
+      expect(result).toEqual({
+        ok: true,
+        data: { id: NEW_DISH_ID, url: `${APP_URL}/recipes/${NEW_DISH_ID}` },
+      });
+    });
+
+    it("gives no warning for a recipe with no ingredients", async () => {
+      const { client } = fakeSupabase({ rpc: { save_recipe: { data: NEW_DISH_ID } } });
+
+      const result = await run("save_recipe", client, { ...unchipped, ingredients_text: "" });
+
+      expect(result).toEqual({
+        ok: true,
+        data: { id: NEW_DISH_ID, url: `${APP_URL}/recipes/${NEW_DISH_ID}` },
+      });
+    });
+
+    it("warns on an update too", async () => {
+      const { client } = fakeSupabase({
+        tables: storedTables(),
+        rpc: { save_recipe: { data: DISH_ID } },
+      });
+
+      const result = await run("save_recipe", client, { ...unchipped, id: DISH_ID });
+
+      expect(result).toEqual({
+        ok: true,
+        data: { id: DISH_ID, url: `${APP_URL}/recipes/${DISH_ID}`, warnings: [NO_CHIPS_WARNING] },
+      });
+    });
+
+    it("gives no warning when the save fails", async () => {
+      const { client } = fakeSupabase({ rpc: { save_recipe: { error: RAW_ERROR } } });
+
+      const result = await run("save_recipe", client, unchipped);
+
+      expect(result).toEqual({ ok: false, error: WRITE_FAILED });
+    });
   });
 
   it("validates its input", () => {
